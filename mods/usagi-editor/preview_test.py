@@ -13,6 +13,31 @@ spec.loader.exec_module(preview)
 
 
 class PreviewTests(unittest.TestCase):
+    def test_cache_collision_never_removes_existing_asset(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as root:
+            source = Path(root) / 'source.png'
+            subprocess.run(['magick', '-size', '1x1', 'xc:red', str(source)], check=True)
+            with patch.object(preview.secrets, 'token_hex', return_value='a' * 32):
+                result = preview.create(root, '', str(source))
+                asset = Path(root) / result['asset']
+                original = asset.read_bytes()
+                with self.assertRaises(FileExistsError):
+                    preview.create(root, '', str(source))
+                self.assertEqual(asset.read_bytes(), original)
+
+    def test_preview_is_removable_under_restrictive_umask(self):
+        with tempfile.TemporaryDirectory() as root:
+            source = Path(root) / 'source.png'
+            subprocess.run(['magick', '-size', '1x1', 'xc:red', str(source)], check=True)
+            old = os.umask(0o777)
+            try:
+                asset = preview.create(root, '', str(source))['asset']
+            finally:
+                os.umask(old)
+            self.assertEqual((Path(root) / asset).stat().st_mode & 0o777, 0o600)
+            preview.remove(root, asset)
+
     def test_decoder_capture_stops_on_excess_output(self):
         with self.assertRaisesRegex(ValueError, 'output exceeds'):
             preview.bounded_decode([sys.executable, '-c', 'import os; os.write(1, b"x" * 1000000)'], b'', 2, 1024)

@@ -143,11 +143,14 @@ def create(home, machine, path):
         height = int.from_bytes(output[20:24], 'big')
         if not (0 < width <= 1600 and 0 < height <= 1600):
             raise ValueError('Image decoder returned invalid PNG dimensions.')
-        directory = Path(home) / ('.usagi-preview-' + secrets.token_hex(16))
-        directory.mkdir(mode=0o700)
+        candidate = Path(home) / ('.usagi-preview-' + secrets.token_hex(16))
+        candidate.mkdir(mode=0o700)
+        directory = candidate
+        directory.chmod(0o700)
         asset = directory / 'image.png'
         fd = os.open(asset, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, 'wb') as stream:
+            os.fchmod(stream.fileno(), 0o600)
             stream.write(output)
         return {'asset': f'{directory.name}/image.png', 'format': fmt,
                 'width': width, 'height': height}
