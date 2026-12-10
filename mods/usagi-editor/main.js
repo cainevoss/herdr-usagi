@@ -1,4 +1,4 @@
-import { View, div } from 'gpui-kit';
+import { View, div, image } from 'gpui-kit';
 import { Editor, EditorState, Input, InputState, h_flex, v_flex } from 'gpui-base';
 import { appHome, checking, exec, focused, nextCommand, pickFolder, props, readTextFile, settings, spaces, theme, writeTextFile } from 'herdr';
 import { directoryEntries, dirty, documentFrom, fileTarget, locationRange, nextMatch, saveDocument } from './model.js';
@@ -9,6 +9,8 @@ const leaf = path => path.split('/').at(-1) || '/';
 const child = (path, name) => `${path === '/' ? '' : path}/${name}`;
 const errorText = error => error?.message || String(error);
 const address = ({machine, path}) => machine === null ? path : `${machine}:${path}`;
+const isImage = path => /\.(png|jpe?g|webp|gif|bmp|tiff?|ico)$/i.test(path);
+const modifiedFile = doc => Boolean(doc?.editor && dirty(doc, doc.editor.value()));
 
 const language = name => ({js:'javascript', mjs:'javascript', ts:'typescript', py:'python', rs:'rust', sh:'bash', yml:'yaml', md:'markdown'})[name.split('.').at(-1)] || name.split('.').at(-1);
 
@@ -30,6 +32,8 @@ export default class UsagiEditor extends View {
   showSearch = false;
   treeVisible = true;
   searchMessage = '';
+  previewSize = {width: 0, height: 0};
+  closed = false;
 
   init(initial, cx) {
     // A split's saved props are exposed by the host even if init's argument is empty.
@@ -65,6 +69,33 @@ export default class UsagiEditor extends View {
   }
 
   activeDocument() { return this.documents.get(this.active); }
+
+  async previewCommand(op, ...args) {
+    const home = appHome();
+    const result = await exec('python3', [`${home}/mods/usagi-editor/preview.py`, op, home, ...args],
+      {on: null, timeout: op === 'create' ? 20000 : 2000});
+    if (result.code !== 0) throw new Error('Image preview helper did not complete.');
+    const data = JSON.parse(result.stdout);
+    if (data.error) throw new Error(data.error);
+    return data;
+  }
+
+  async loadPreview(doc) {
+    const preview = await this.previewCommand('create', doc.machine ?? '', doc.path);
+    if (this.closed) { await this.dropPreview(preview); return null; }
+    return {...doc, preview, reloading: false, failed: false, message: ''};
+  }
+
+  async dropPreview(preview) {
+    if (preview) {
+      try { await this.previewCommand('remove', preview.asset); } catch { /* best effort on shutdown */ }
+    }
+  }
+
+  async close() {
+    this.closed = true;
+    await Promise.allSettled([...this.documents.values()].map(doc => this.dropPreview(doc.preview)));
+  }
 
   async chooseFolder(cx) {
     try {
@@ -139,11 +170,16 @@ export default class UsagiEditor extends View {
     this.active = key;
     cx.notify();
     if (!this.documents.has(key)) {
-      if (!this.opening.has(key)) this.opening.set(key, readTextFile(path, {on: machine}));
+      const preview = isImage(path);
+      if (!this.opening.has(key)) this.opening.set(key, preview ? this.loadPreview(target) : readTextFile(path, {on: machine}));
       const pending = this.opening.get(key);
       try {
         const snapshot = await pending;
-        if (!this.documents.has(key)) this.loadDocument(target, snapshot);
+        if (this.closed) return;
+        if (!this.documents.has(key)) {
+          if (preview) this.documents.set(key, snapshot);
+          else this.loadDocument(target, snapshot);
+        }
       } catch (error) {
         if (this.active === key) {
           this.active = [...this.documents.keys()].at(-1) ?? null;
@@ -152,11 +188,11 @@ export default class UsagiEditor extends View {
       } finally { if (this.opening.get(key) === pending) this.opening.delete(key); }
     }
     const doc = this.documents.get(key);
-    if (doc && this.active === key) {
+    if (doc?.editor && this.active === key) {
       const range = locationRange(doc.editor.value(), request.line, request.column);
       if (range) doc.editor.set_selected_range(range);
       doc.editor.focus();
-    }
+    } else if (doc && this.active === key) this.handle?.focus();
     cx.notify();
   }
 
@@ -172,7 +208,7 @@ export default class UsagiEditor extends View {
 
   async save(cx) {
     const doc = this.activeDocument();
-    if (!doc || doc.saving || doc.reloading) return;
+    if (!doc?.editor || doc.saving || doc.reloading) return;
     doc.message = '';
     try {
       const saving = saveDocument(doc, doc.editor.value(), writeTextFile, (...args) =>
@@ -185,30 +221,40 @@ export default class UsagiEditor extends View {
 
   closeDocument(doc, cx) {
     if (doc.saving || doc.reloading) return;
-    if (dirty(doc, doc.editor.value())) { this.confirm = {action: 'close', doc}; cx.notify(); return; }
+    if (modifiedFile(doc)) { this.confirm = {action: 'close', doc}; cx.notify(); return; }
     this.remove(doc, cx);
   }
 
   remove(doc, cx) {
     if (this.documents.get(doc.key) !== doc || doc.saving || doc.reloading) return;
     this.documents.delete(doc.key);
-    doc.editor.release();
+    doc.editor?.release();
+    if (doc.preview) cx.spawn(async () => this.dropPreview(doc.preview));
     if (this.active === doc.key) this.active = [...this.documents.keys()].at(-1) ?? null;
     cx.notify();
   }
 
   async reload(doc, cx) {
     if (doc.saving || doc.reloading) return;
-    if (dirty(doc, doc.editor.value())) { this.confirm = {action: 'reload', doc}; cx.notify(); return; }
+    if (modifiedFile(doc)) { this.confirm = {action: 'reload', doc}; cx.notify(); return; }
     await this.reloadFromDisk(doc, cx);
   }
 
   async reloadFromDisk(doc, cx) {
     if (this.documents.get(doc.key) !== doc || doc.saving || doc.reloading) return;
-    const originalDraft = doc.editor.value();
+    const originalDraft = doc.editor?.value();
     doc.reloading = true;
     cx.notify();
     try {
+      if (doc.preview) {
+        const next = await this.loadPreview(doc);
+        if (next) {
+          this.documents.set(doc.key, next);
+          cx.notify();
+          await this.dropPreview(doc.preview);
+        }
+        return;
+      }
       const snapshot = await readTextFile(doc.path, {on: doc.machine});
       if (doc.editor.value() !== originalDraft) throw new Error('The draft changed while reloading. Nothing was discarded.');
       const next = this.loadDocument(doc, snapshot);
@@ -220,7 +266,7 @@ export default class UsagiEditor extends View {
 
   findNext(cx) {
     const doc = this.activeDocument(), query = this.findInput.value();
-    if (!doc || !query) return;
+    if (!doc?.editor || !query) return;
     const range = nextMatch(doc.editor.value(), query, doc.editor.selected_range().end);
     this.searchMessage = range ? '' : 'No match';
     if (range) { doc.editor.set_selected_range(range); doc.editor.focus(); }
@@ -229,7 +275,7 @@ export default class UsagiEditor extends View {
 
   replaceMatch(cx) {
     const doc = this.activeDocument(), query = this.findInput.value();
-    if (!doc || !query || doc.reloading) return;
+    if (!doc?.editor || !query || doc.reloading) return;
     const editor = doc.editor, text = editor.value(), selection = editor.selected_range();
     const range = text.slice(selection.start, selection.end) === query ? selection : nextMatch(text, query, selection.end);
     this.searchMessage = range ? 'Replaced one match' : 'No match';
@@ -239,7 +285,7 @@ export default class UsagiEditor extends View {
 
   render(cx) {
     const t = theme(), doc = this.activeDocument();
-    const modified = doc && dirty(doc, doc.editor.value());
+    const modified = modifiedFile(doc);
     const b = (id, label, handler, disabled) => button(id, label, t, handler, disabled);
     const task = fn => cx => cx.spawn(fn);
     const bar = () => h_flex().h(34).flex_none().gap(3).items_center().px(5).bg(t.chrome);
@@ -251,9 +297,9 @@ export default class UsagiEditor extends View {
     root.child(bar()
       .child(b('tree-toggle', this.treeVisible ? 'Hide tree' : 'Show tree', cx => { this.treeVisible = !this.treeVisible; cx.notify(); }))
       .child(b('folder', this.rootMachine === null ? 'Open folder' : 'Open local folder', task(cx => this.chooseFolder(cx))))
-      .child(b('save', doc?.saving ? 'Saving…' : 'Save', task(cx => this.save(cx)), !modified || doc?.saving || doc?.reloading))
+      .when(!doc?.preview, el => el.child(b('save', doc?.saving ? 'Saving…' : 'Save', task(cx => this.save(cx)), !modified || doc?.saving || doc?.reloading)))
       .child(b('reload', 'Reload', task(cx => this.reload(doc, cx)), !doc || doc.saving || doc.reloading))
-      .child(b('find', 'Find', cx => { this.showSearch = !this.showSearch; cx.notify(); }, !doc)));
+      .when(!doc?.preview, el => el.child(b('find', 'Find', cx => { this.showSearch = !this.showSearch; cx.notify(); }, !doc))));
     if (this.error) root.child(div().px(9).py(5).text_color(t.blocked).child(this.error));
     if (this.confirm) {
       const {action, doc} = this.confirm;
@@ -285,11 +331,20 @@ export default class UsagiEditor extends View {
     const edit = v_flex().min_w(0).min_h(0).flex_1();
     if (this.documents.size) edit.child(bar().id('usagi-editor-tabs').overflow_x_scrollbar().children([...this.documents.values()].map(file =>
       h_flex().id(`tab:${file.key}`).items_center().flex_none().rounded(5).when(file === doc, el => el.bg(t.selected))
-        .child(b(`select:${file.key}`, `${file.machine === null ? '' : `${file.machine}: `}${leaf(file.path)}${dirty(file, file.editor.value()) ? ' •' : ''}`, cx => {
-          this.active = file.key; this.confirm = null; this.searchMessage = ''; cx.notify(); file.editor.focus();
+        .child(b(`select:${file.key}`, `${file.machine === null ? '' : `${file.machine}: `}${leaf(file.path)}${modifiedFile(file) ? ' •' : ''}`, cx => {
+          this.active = file.key; this.confirm = null; this.searchMessage = ''; cx.notify(); (file.editor ?? this.handle).focus();
         }).tooltip(address(file)))
         .child(b(`close:${file.key}`, '×', cx => this.closeDocument(file, cx), file.saving || file.reloading)))));
-    if (doc) {
+    if (doc?.preview) {
+      const p = doc.preview;
+      const scale = Math.min(1, (this.previewSize.width - 16) / p.width, (this.previewSize.height - 16) / p.height);
+      edit.child(div().id('image-preview').flex_1().min_h(0).min_w(0).flex().items_center().justify_center().overflow_hidden()
+        .on_size_change((size, cx) => {
+          if (size.width !== this.previewSize.width || size.height !== this.previewSize.height) { this.previewSize = size; cx.notify(); }
+        }).when(scale > 0, el => el.child(image(p.asset).w(Math.max(1, Math.floor(p.width * scale))).h(Math.max(1, Math.floor(p.height * scale))))));
+      edit.child(div().p(6).flex_none().text_color(doc.failed ? t.blocked : t.dim)
+        .child(`${p.format} preview · ${address(doc)}${doc.message ? ` · ${doc.message}` : ''}`));
+    } else if (doc) {
       if (this.showSearch) edit.child(v_flex().flex_none()
         .child(bar().child(Input.new(this.findInput).flex_1().min_w(0)).child(b('next-match', 'Next', cx => this.findNext(cx)))
           .child(b('hide-search', '×', cx => { this.showSearch = false; cx.notify(); doc.editor.focus(); })))
@@ -297,7 +352,7 @@ export default class UsagiEditor extends View {
       edit.child(Editor.new(doc.editor).flex_1().min_h(0).min_w(0));
       edit.child(div().px(8).py(4).flex_none().text_color(doc.failed ? t.blocked : t.dim)
         .child((doc.machine === null ? '' : `Remote · ${doc.machine} · `) + ((this.showSearch && this.searchMessage) || doc.message || (modified ? 'Unsaved changes' : doc.path))));
-    } else edit.child(div().p(12).text_color(t.muted).child(this.opening.has(this.active) ? 'Opening file…' : 'Select a text file from the tree.'));
+    } else edit.child(div().p(12).text_color(t.muted).child(this.opening.has(this.active) ? 'Opening file…' : 'Select a text file or image from the tree.'));
     return root.child(body.child(edit));
   }
 }

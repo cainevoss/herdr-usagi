@@ -1,0 +1,120 @@
+"""Render bounded raster previews into Herdr's local asset root."""
+import base64
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+
+LIMIT = 4 * 1024 * 1024
+ASSET = re.compile(r'\.usagi-preview-[a-z0-9_]{8}/image\.png')
+
+
+def read_image(path):
+    if not os.path.isabs(path):
+        raise ValueError('An absolute image path is required.')
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as stream:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError('Only regular image files can be previewed.')
+        if info.st_size > LIMIT:
+            raise ValueError('Image exceeds the 4 MiB preview limit.')
+        data = stream.read(LIMIT + 1)
+    if len(data) > LIMIT:
+        raise ValueError('Image exceeds the 4 MiB preview limit.')
+    return data
+
+
+def fetch(machine, path):
+    if not machine:
+        return read_image(path)
+    # Run only the bounded reader on the source machine; decode locally.
+    code = Path(__file__).read_text(encoding='utf-8')
+    result = subprocess.run(['hc', 'exec', '--on=' + machine, '--timeout', '7',
+                             'python3', '-c', code, 'read', path],
+                            capture_output=True, timeout=9, check=False)
+    if result.returncode != 0:
+        raise ValueError('Could not read the remote image.')
+    report = json.loads(result.stdout)
+    if 'error' in report:
+        raise ValueError(report['error'])
+    data = base64.b64decode(report['data'], validate=True)
+    if len(data) > LIMIT:
+        raise ValueError('Image exceeds the 4 MiB preview limit.')
+    return data
+
+
+def create(home, machine, path):
+    data = fetch(machine, path)
+    if data.startswith(b'\x89PNG\r\n\x1a\n'):
+        fmt = 'PNG'
+    elif data.startswith(b'\xff\xd8\xff'):
+        fmt = 'JPEG'
+    elif data.startswith(b'RIFF') and data[8:12] == b'WEBP':
+        fmt = 'WEBP'
+    elif data.startswith((b'GIF87a', b'GIF89a')):
+        fmt = 'GIF'
+    elif data.startswith(b'BM'):
+        fmt = 'BMP'
+    elif data.startswith((b'II*\0', b'MM\0*', b'II+\0', b'MM\0+')):
+        fmt = 'TIFF'
+    elif data.startswith(b'\0\0\1\0'):
+        fmt = 'ICO'
+    else:
+        raise ValueError('Preview requires a supported raster image.')
+    directory = Path(tempfile.mkdtemp(prefix='.usagi-preview-', dir=home))
+    asset = directory / 'image.png'
+    try:
+        run = subprocess.run(['magick', '-limit', 'width', '8192', '-limit', 'height', '8192',
+                              '-limit', 'memory', '128MiB', '-limit', 'map', '0', '-limit', 'disk', '0',
+                              '-limit', 'thread', '2', f'{fmt}:-[0]', '-delete', '1--1', '-auto-orient', '-strip',
+                              '-thumbnail', '1600x1600>', f'PNG:{asset}'], input=data,
+                             capture_output=True, timeout=8, check=False)
+        if run.returncode != 0:
+            raise ValueError('Could not decode image within the preview limits.')
+        asset.chmod(0o600)
+        with asset.open('rb') as stream:
+            header = stream.read(24)
+        return {'asset': f'{directory.name}/image.png', 'format': fmt,
+                'width': int.from_bytes(header[16:20], 'big'),
+                'height': int.from_bytes(header[20:24], 'big')}
+    except BaseException:
+        asset.unlink(missing_ok=True)
+        directory.rmdir()
+        raise
+
+
+def remove(home, asset):
+    if not ASSET.fullmatch(asset):
+        raise ValueError('Invalid preview cache reference.')
+    path = Path(home) / asset
+    try:
+        info = path.parent.lstat()
+    except FileNotFoundError:
+        return
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+        raise ValueError('Invalid preview directory.')
+    path.unlink(missing_ok=True)
+    path.parent.rmdir()
+
+
+def main(args):
+    try:
+        if args[0] == 'read':
+            return {'data': base64.b64encode(read_image(args[1])).decode('ascii')}
+        if args[0] == 'create':
+            return create(*args[1:])
+        if args[0] == 'remove':
+            remove(*args[1:])
+            return {'ok': True}
+        raise ValueError('Invalid preview operation.')
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+        return {'error': str(error)}
+
+
+if __name__ == '__main__':
+    print(json.dumps(main(sys.argv[1:])))

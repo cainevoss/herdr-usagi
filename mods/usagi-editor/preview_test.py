@@ -1,0 +1,75 @@
+import importlib.util
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+spec = importlib.util.spec_from_file_location('preview', Path(__file__).with_name('preview.py'))
+assert spec is not None and spec.loader is not None
+preview = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(preview)
+
+
+class PreviewTests(unittest.TestCase):
+    def test_additional_raster_formats_render_as_a_single_png(self):
+        with tempfile.TemporaryDirectory() as root:
+            for fmt in ('WEBP', 'GIF', 'BMP', 'TIFF', 'ICO'):
+                with self.subTest(format=fmt):
+                    source = Path(root) / 'misleading.png'
+                    frames = ['xc:red', 'xc:blue'] if fmt in ('WEBP', 'GIF', 'TIFF') else ['xc:red']
+                    subprocess.run(['magick', '-size', '64x48', *frames, f'{fmt}:{source}'], check=True)
+                    original = source.read_bytes()
+                    result = preview.create(root, '', str(source))
+                    asset = Path(root) / result['asset']
+                    self.assertEqual(result['format'], fmt)
+                    self.assertEqual((result['width'], result['height']), (64, 48))
+                    red, blue = map(float, subprocess.check_output([
+                        'magick', str(asset), '-format', '%[fx:p{10,10}.r] %[fx:p{10,10}.b]', 'info:'
+                    ]).split())
+                    self.assertGreater(red, .9)
+                    self.assertLess(blue, .1)
+                    self.assertEqual(list(asset.parent.iterdir()), [asset])
+                    self.assertEqual(source.read_bytes(), original)
+                    preview.remove(root, result['asset'])
+
+    def test_png_and_jpeg_produce_private_png_assets_and_remove_them(self):
+        with tempfile.TemporaryDirectory() as root:
+            for fmt in ('PNG', 'JPEG'):
+                source = Path(root) / f'photo with spaces.{fmt.lower()}'
+                subprocess.run(['magick', '-size', '64x48', 'xc:red', f'{fmt}:{source}'], check=True)
+                original = source.read_bytes()
+                result = preview.create(root, '', str(source))
+                asset = Path(root) / result['asset']
+                self.assertEqual(result['format'], fmt)
+                self.assertEqual((result['width'], result['height']), (64, 48))
+                self.assertEqual(asset.read_bytes()[:8], b'\x89PNG\r\n\x1a\n')
+                self.assertEqual(asset.parent.stat().st_mode & 0o777, 0o700)
+                self.assertEqual(source.read_bytes(), original)
+                preview.remove(root, result['asset'])
+                self.assertFalse(asset.parent.exists())
+
+    def test_rejects_non_images_large_inputs_and_nonregular_files(self):
+        with tempfile.TemporaryDirectory() as root:
+            p = Path(root) / 'bad.png'
+            p.write_bytes(b'<svg/>')
+            with self.assertRaisesRegex(ValueError, 'supported raster'):
+                preview.create(root, '', str(p))
+            p.write_bytes(b'\x89PNG\r\n\x1a\n')
+            with self.assertRaisesRegex(ValueError, 'decode'):
+                preview.create(root, '', str(p))
+            with p.open('wb') as f:
+                f.truncate(preview.LIMIT + 1)
+            with self.assertRaisesRegex(ValueError, 'limit'):
+                preview.create(root, '', str(p))
+            p.unlink()
+            os.mkfifo(p)
+            with self.assertRaisesRegex(ValueError, 'regular'):
+                preview.create(root, '', str(p))
+            with self.assertRaises(ValueError):
+                preview.remove(root, '../bad.png')
+            self.assertEqual(list(Path(root).iterdir()), [p])
+
+
+if __name__ == '__main__':
+    unittest.main()

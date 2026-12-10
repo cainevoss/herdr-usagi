@@ -28,6 +28,12 @@ Remote editing needs Python 3 on both Linux machines and local `hc` with `exec -
 
 Remote Save compares the original snapshot on the machine that owns the file, rechecks it immediately before an atomic replacement, preserves basic permissions, and verifies the written bytes before acknowledging success. This is not a filesystem compare-and-swap against an unrelated process writing in the final instant before rename. If a file has already changed or been deleted, the editor keeps your draft and does not recreate or overwrite it. If the connection drops and the outcome is unknown, copy your draft elsewhere and check the remote file before retrying. Only existing, single-linked regular UTF-8 files you own and can write are supported; symlinks in the path, special permission bits and extended attributes are refused instead of being silently changed.
 
+## Image previews
+
+Click a PNG, JPEG (`.jpg` or `.jpeg`), WebP, GIF, BMP, TIFF (`.tif` or `.tiff`), or ICO file to open a read-only preview. Animated and multi-image files show only the first frame or page. The preview fits inside the pane without stretching, shows the source machine and path, and supports Reload. It has no Save action and never modifies the original. SVG, PDF and video previews are not included.
+
+Install `preview.py` alongside the other mod files. Previews use Python 3 and local ImageMagick (`magick`); on remote Linux machines only Python 3 is needed. Remote images are read over the existing Herdr connection. The helper accepts up to 4 MiB per input, validates the format and limits decoding, and generates a PNG of at most 1600 × 1600 pixels. The private `.usagi-preview-*` directories in Herdr's app home are removed when previews close normally; an interrupted process can leave a cache behind.
+
 Agent-output link handling, file creation/rename/delete, project-wide search, and docking next to Files/Changes are not included. The open request is `{ machine, cwd, path, line?, column? }` so a later link handler can use the same entry point.
 
 ## Development checks
@@ -35,6 +41,7 @@ Agent-output link handling, file creation/rename/delete, project-wide search, an
 ```sh
 node --test mods/usagi-editor/*.test.mjs
 python3 mods/usagi-editor/remote_bridge_test.py
+python3 mods/usagi-editor/preview_test.py
 herdr-app check "$PWD/mods/usagi-editor"
 ```
 

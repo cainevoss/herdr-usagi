@@ -14,7 +14,7 @@ registerHooks({ resolve(specifier, context, next) {
 }, load(url, context, next) {
   const bridge = {
     'test:herdr': `export const {appHome, checking, exec, focused, nextCommand, pickFolder, props, readTextFile, settings, spaces, theme, writeTextFile} = globalThis.editorHost;`,
-    'test:gpui-kit': `export class View {}; export const div = () => ({});`,
+    'test:gpui-kit': `export class View {}; export const div = () => ({}), image = div;`,
     'test:gpui-base': `export const h_flex = () => ({}), v_flex = h_flex; export const Input = {}, Editor = {}; export const InputState = {new: () => ({on() {}})}, EditorState = globalThis.editorState;`,
   }[url];
   return bridge ? {format: 'module', source: bridge, shortCircuit: true} : next(url, context);
