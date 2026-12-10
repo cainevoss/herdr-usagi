@@ -137,6 +137,7 @@ test('launch reads split props, or falls back to the remote workspace folder', a
     const view = new EditorView();
     view.init(null, cx);
     await jobs[1](cx); // First job is the long-lived focus command listener.
+    return view;
   };
   blockProps = {machine: 'farside', cwd: '/remote/explicit'};
   try {
@@ -147,5 +148,8 @@ test('launch reads split props, or falls back to the remote workspace folder', a
     assert.deepEqual(remoteCalls.slice(callsBefore), [
       ['list', 'farside', '/remote/explicit'], ['list', 'farside', '/remote/workspace'],
     ]);
+    activeSpace = {id: 'local', machine: null, folder: null};
+    const fallback = await runInit();
+    assert.ok(fallback.root.startsWith('/'));
   } finally { blockProps = null; activeSpace = {id: 'local', machine: null, folder: '/local/project'}; }
 });

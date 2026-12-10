@@ -50,13 +50,13 @@ export default class UsagiEditor extends View {
       }
     });
     cx.spawn(async cx => {
-      const here = focused(), space = spaces().find(s => s.id === here?.space);
-      const machine = p?.machine === undefined ? space?.machine ?? null : p.machine;
-      let root = p?.cwd || (space && space.machine === machine ? here?.cwd || space.folder : '');
       try {
-        if (!root && machine) {
+        const here = focused(), space = spaces().find(s => s.id === here?.space);
+        const machine = p?.machine === undefined ? space?.machine ?? null : p.machine;
+        let root = p?.cwd || (space && space.machine === machine ? here?.cwd || space.folder : '') || here?.cwd || space?.folder || '';
+        if (!root) {
           const start = await exec('pwd', [], {on: machine, timeout: 5000});
-          if (start.code !== 0) throw new Error(start.stderr || 'Could not find the remote home folder.');
+          if (start.code !== 0) throw new Error(start.stderr || 'Could not find the starting folder.');
           root = start.stdout.replace(/\n$/, '');
         }
         if (root) await this.setRoot(root, cx, machine);
