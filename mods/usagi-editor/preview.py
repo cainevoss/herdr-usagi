@@ -128,6 +128,11 @@ def remove(home, asset):
 
 def main(args):
     try:
+        if not args:
+            raise ValueError('Invalid preview operation.')
+        expected = {'read': 2, 'create': 4, 'remove': 3}
+        if args[0] not in expected or len(args) != expected[args[0]]:
+            raise ValueError('Invalid preview arguments.')
         if args[0] == 'read':
             return {'data': base64.b64encode(read_image(args[1])).decode('ascii')}
         if args[0] == 'create':

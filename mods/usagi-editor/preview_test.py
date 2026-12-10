@@ -24,6 +24,12 @@ class PreviewTests(unittest.TestCase):
                 self.assertEqual(run.call_args.args[0][-1], 'PNG:-')
             self.assertEqual(list(Path(root).iterdir()), [source])
 
+    def test_cli_rejects_missing_and_extra_arguments_as_json(self):
+        for args in ([], ['read'], ['read', '/x', 'extra'], ['remove'], ['remove', 'home', 'asset', 'extra']):
+            with self.subTest(args=args):
+                result = preview.main(args)
+                self.assertEqual(set(result), {'error'})
+
     def test_additional_raster_formats_render_as_a_single_png(self):
         with tempfile.TemporaryDirectory() as root:
             for fmt in ('WEBP', 'GIF', 'BMP', 'TIFF', 'ICO'):
