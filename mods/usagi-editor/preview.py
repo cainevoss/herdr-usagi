@@ -80,7 +80,7 @@ def create(home, machine, path):
     asset = directory / 'image.png'
     try:
         run = subprocess.run(['magick', '-limit', 'width', '8192', '-limit', 'height', '8192',
-                              '-limit', 'memory', '128MiB', '-limit', 'map', '0', '-limit', 'disk', '0',
+                              '-limit', 'memory', '512MiB', '-limit', 'map', '0', '-limit', 'disk', '0',
                               '-limit', 'thread', '2', f'{fmt}:-[0]', '-delete', '1--1', '-auto-orient', '-strip',
                               '-thumbnail', '1600x1600>', f'PNG:{asset}'], input=data,
                              capture_output=True, timeout=8, check=False)

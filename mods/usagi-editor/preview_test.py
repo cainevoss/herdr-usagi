@@ -77,6 +77,16 @@ class PreviewTests(unittest.TestCase):
                 preview.remove(root, '../bad.png')
             self.assertEqual(list(Path(root).iterdir()), [p])
 
+    def test_4k_raster_decodes_with_bounded_budget_and_valid_png_dimensions(self):
+        with tempfile.TemporaryDirectory() as root:
+            source = Path(root) / 'wide.png'
+            subprocess.run(['magick', '-size', '3840x2160', 'xc:red', f'PNG:{source}'], check=True)
+            result = preview.create(root, '', str(source))
+            asset = Path(root) / result['asset']
+            self.assertEqual((result['width'], result['height']), (1600, 900))
+            self.assertEqual(asset.read_bytes()[:8], b'\x89PNG\r\n\x1a\n')
+            preview.remove(root, result['asset'])
+
 
 if __name__ == '__main__':
     unittest.main()
