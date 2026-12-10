@@ -1,4 +1,4 @@
-# Usagi Editor — local editing and remote preview
+# Usagi Editor — local and remote editing
 
 A standalone native editor pane for Herdr Desktop 0.1.21 on Linux. It leaves the existing Usagi layout, Files preview, and Changes panel alone. It uses Herdr's built-in editor and file APIs; GNU `find` lists the tree without running a shell.
 
@@ -14,7 +14,7 @@ The launcher uses the workspace folder when no other folder is passed. **Open fo
 
 Local saves pass the original disk snapshot to Herdr. If the file was changed or removed after it was opened, Save fails and retains the draft. Reload is explicit; copy the draft elsewhere first if you want to keep both versions. The editor preserves UTF-8 BOM and LF/CRLF conventions; it rejects binary files, mixed or unsupported line endings, and files beyond the host's 1 MiB limit. The tree skips symlinks and special files and limits listings to 500 entries per folder, 5,000 visible rows, and 48 nested levels.
 
-## Remote browsing (read-only)
+## Remote browsing and editing
 
 Launch the editor from a connected Herdr workspace on a Linux machine with GNU `find`, or pass an existing Herdr machine name and a remote path explicitly from a local workspace:
 
@@ -22,14 +22,19 @@ Launch the editor from a connected Herdr workspace on a Linux machine with GNU `
 herdr-app do pane.split '{"direction":"right","mod":"usagi-editor","props":{"machine":"farside","cwd":"/absolute/remote/project"}}'
 ```
 
-The remote file tree supports opening, copying, finding text, and reloading. Remote tabs show their machine name and say **Read-only**. Typing, replacement and saving are disabled. The same absolute path on two machines opens separate tabs, and Reload always uses the tab's original machine even if the tree has since switched to a local folder. An offline machine reports an error rather than reading the matching local path. **Open local folder** changes only the tree; open remote previews stay open.
+Remote files open ready to edit, with the machine name visible in the tab and status bar. Typing and Replace only change the draft; Save (Ctrl+S) writes it back. The same absolute path on two machines opens separate tabs, and Reload and Save always use the tab's original machine even if the tree has switched to a local folder. **Open local folder** changes only the tree; open remote tabs stay open.
 
-Remote writes, agent-output link handling, file creation/rename/delete, project-wide search, and docking next to Files/Changes are not included. The open request is `{ machine, cwd, path, line?, column? }` so a later link handler can use the same entry point.
+Remote editing needs Python 3 on both Linux machines and local `hc` with `exec -i` support (verified with 0.1.23). Install `remote-save.js` and `remote_bridge.py` with the other mod files. There is no service or script to install on the remote machine. The bridge sends content via the existing Herdr connection's stdin, not command-line arguments. Desktop 0.1.21 requires a private local staging directory; the bridge unlinks both staged texts before sending the request. An interrupted local process can leave a private `.usagi-save-*` directory under the Herdr app home.
+
+Remote Save compares the original snapshot on the machine that owns the file, rechecks it immediately before an atomic replacement, preserves basic permissions, and verifies the written bytes before acknowledging success. This is not a filesystem compare-and-swap against an unrelated process writing in the final instant before rename. If a file has already changed or been deleted, the editor keeps your draft and does not recreate or overwrite it. If the connection drops and the outcome is unknown, copy your draft elsewhere and check the remote file before retrying. Only existing, single-linked regular UTF-8 files you own and can write are supported; symlinks in the path, special permission bits and extended attributes are refused instead of being silently changed.
+
+Agent-output link handling, file creation/rename/delete, project-wide search, and docking next to Files/Changes are not included. The open request is `{ machine, cwd, path, line?, column? }` so a later link handler can use the same entry point.
 
 ## Development checks
 
 ```sh
 node --test mods/usagi-editor/*.test.mjs
+python3 mods/usagi-editor/remote_bridge_test.py
 herdr-app check "$PWD/mods/usagi-editor"
 ```
 

@@ -54,6 +54,16 @@ test('save preserves BOM and CRLF and does not mark later typing clean', async (
   assert.equal(dirty(doc, 'newer\nline\n'), true);
 });
 
+test('remote buffers save only through the remote writer on their original machine', async () => {
+  const doc = documentFrom(fileTarget({machine: 'farside', path: '/repo/file'}), 'old');
+  const writes = [];
+  const local = () => assert.fail('must not call the local writer');
+  const remote = async (...args) => { writes.push(args); };
+  assert.equal(await saveDocument(doc, 'new', local), false);
+  assert.equal(await saveDocument(doc, 'new', local, remote), true);
+  assert.deepEqual(writes, [['farside', '/repo/file', 'new', 'old']]);
+});
+
 test('invalid text cannot become an editable document', () => {
   for (const content of [null, 'x\0y', 'one\r\ntwo\n', 'one\rtwo']) {
     assert.throws(() => documentFrom(fileTarget({path: '/repo/file'}), content));

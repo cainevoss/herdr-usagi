@@ -1,13 +1,15 @@
 import { View, div } from 'gpui-kit';
 import { Editor, EditorState, Input, InputState, h_flex, v_flex } from 'gpui-base';
-import { checking, exec, focused, nextCommand, pickFolder, props, readTextFile, settings, spaces, theme, writeTextFile } from 'herdr';
+import { appHome, checking, exec, focused, nextCommand, pickFolder, props, readTextFile, settings, spaces, theme, writeTextFile } from 'herdr';
 import { directoryEntries, dirty, documentFrom, fileTarget, locationRange, nextMatch, saveDocument } from './model.js';
+import { remoteWrite } from './remote-save.js';
 
 const LIMIT = 500;
 const leaf = path => path.split('/').at(-1) || '/';
 const child = (path, name) => `${path === '/' ? '' : path}/${name}`;
 const errorText = error => error?.message || String(error);
 const address = ({machine, path}) => machine === null ? path : `${machine}:${path}`;
+
 const language = name => ({js:'javascript', mjs:'javascript', ts:'typescript', py:'python', rs:'rust', sh:'bash', yml:'yaml', md:'markdown'})[name.split('.').at(-1)] || name.split('.').at(-1);
 
 function button(id, label, t, action, disabled = false) {
@@ -161,7 +163,7 @@ export default class UsagiEditor extends View {
   loadDocument(target, snapshot) {
     const {machine, path, key} = target;
     const doc = documentFrom({machine, path, key}, snapshot), name = leaf(path), t = theme();
-    doc.editor = EditorState.new({ language: language(name), value: doc.baseline, readonly: machine !== null,
+    doc.editor = EditorState.new({ language: language(name), value: doc.baseline, readonly: false,
       font_family: settings().font_family, syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.muted, number: t.ansi3, function: t.ansi4 } });
     doc.editor.on('change', (_event, cx) => cx.notify());
     this.documents.set(key, doc);
@@ -170,10 +172,11 @@ export default class UsagiEditor extends View {
 
   async save(cx) {
     const doc = this.activeDocument();
-    if (!doc || doc.machine !== null || doc.saving || doc.reloading) return;
+    if (!doc || doc.saving || doc.reloading) return;
     doc.message = '';
     try {
-      const saving = saveDocument(doc, doc.editor.value(), writeTextFile);
+      const saving = saveDocument(doc, doc.editor.value(), writeTextFile, (...args) =>
+        remoteWrite({home: appHome(), exec, writeTextFile}, ...args));
       cx.notify();
       if (await saving) { doc.message = 'Saved'; doc.failed = false; }
     } catch (error) { doc.failed = true; doc.message = `${errorText(error)} Your draft is still open.`; }
@@ -226,7 +229,7 @@ export default class UsagiEditor extends View {
 
   replaceMatch(cx) {
     const doc = this.activeDocument(), query = this.findInput.value();
-    if (!doc || doc.machine !== null || !query || doc.reloading) return;
+    if (!doc || !query || doc.reloading) return;
     const editor = doc.editor, text = editor.value(), selection = editor.selected_range();
     const range = text.slice(selection.start, selection.end) === query ? selection : nextMatch(text, query, selection.end);
     this.searchMessage = range ? 'Replaced one match' : 'No match';
@@ -236,7 +239,7 @@ export default class UsagiEditor extends View {
 
   render(cx) {
     const t = theme(), doc = this.activeDocument();
-    const readonly = doc && doc.machine !== null, modified = doc && !readonly && dirty(doc, doc.editor.value());
+    const modified = doc && dirty(doc, doc.editor.value());
     const b = (id, label, handler, disabled) => button(id, label, t, handler, disabled);
     const task = fn => cx => cx.spawn(fn);
     const bar = () => h_flex().h(34).flex_none().gap(3).items_center().px(5).bg(t.chrome);
@@ -248,7 +251,7 @@ export default class UsagiEditor extends View {
     root.child(bar()
       .child(b('tree-toggle', this.treeVisible ? 'Hide tree' : 'Show tree', cx => { this.treeVisible = !this.treeVisible; cx.notify(); }))
       .child(b('folder', this.rootMachine === null ? 'Open folder' : 'Open local folder', task(cx => this.chooseFolder(cx))))
-      .when(!readonly, el => el.child(b('save', doc?.saving ? 'Saving…' : 'Save', task(cx => this.save(cx)), !modified || doc?.saving || doc?.reloading)))
+      .child(b('save', doc?.saving ? 'Saving…' : 'Save', task(cx => this.save(cx)), !modified || doc?.saving || doc?.reloading))
       .child(b('reload', 'Reload', task(cx => this.reload(doc, cx)), !doc || doc.saving || doc.reloading))
       .child(b('find', 'Find', cx => { this.showSearch = !this.showSearch; cx.notify(); }, !doc)));
     if (this.error) root.child(div().px(9).py(5).text_color(t.blocked).child(this.error));
@@ -282,7 +285,7 @@ export default class UsagiEditor extends View {
     const edit = v_flex().min_w(0).min_h(0).flex_1();
     if (this.documents.size) edit.child(bar().id('usagi-editor-tabs').overflow_x_scrollbar().children([...this.documents.values()].map(file =>
       h_flex().id(`tab:${file.key}`).items_center().flex_none().rounded(5).when(file === doc, el => el.bg(t.selected))
-        .child(b(`select:${file.key}`, file.machine === null ? `${leaf(file.path)}${dirty(file, file.editor.value()) ? ' •' : ''}` : `${file.machine}: ${leaf(file.path)}`, cx => {
+        .child(b(`select:${file.key}`, `${file.machine === null ? '' : `${file.machine}: `}${leaf(file.path)}${dirty(file, file.editor.value()) ? ' •' : ''}`, cx => {
           this.active = file.key; this.confirm = null; this.searchMessage = ''; cx.notify(); file.editor.focus();
         }).tooltip(address(file)))
         .child(b(`close:${file.key}`, '×', cx => this.closeDocument(file, cx), file.saving || file.reloading)))));
@@ -290,10 +293,10 @@ export default class UsagiEditor extends View {
       if (this.showSearch) edit.child(v_flex().flex_none()
         .child(bar().child(Input.new(this.findInput).flex_1().min_w(0)).child(b('next-match', 'Next', cx => this.findNext(cx)))
           .child(b('hide-search', '×', cx => { this.showSearch = false; cx.notify(); doc.editor.focus(); })))
-        .when(!readonly, el => el.child(bar().child(Input.new(this.replaceInput).flex_1().min_w(0)).child(b('replace-match', 'Replace one', cx => this.replaceMatch(cx))))));
+        .child(bar().child(Input.new(this.replaceInput).flex_1().min_w(0)).child(b('replace-match', 'Replace one', cx => this.replaceMatch(cx)))));
       edit.child(Editor.new(doc.editor).flex_1().min_h(0).min_w(0));
       edit.child(div().px(8).py(4).flex_none().text_color(doc.failed ? t.blocked : t.dim)
-        .child((readonly ? `Read-only · ${doc.machine} · ` : '') + ((this.showSearch && this.searchMessage) || doc.message || (modified ? 'Unsaved changes' : doc.path))));
+        .child((doc.machine === null ? '' : `Remote · ${doc.machine} · `) + ((this.showSearch && this.searchMessage) || doc.message || (modified ? 'Unsaved changes' : doc.path))));
     } else edit.child(div().p(12).text_color(t.muted).child(this.opening.has(this.active) ? 'Opening file…' : 'Select a text file from the tree.'));
     return root.child(body.child(edit));
   }

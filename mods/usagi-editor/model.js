@@ -41,16 +41,16 @@ export function documentFrom(target, snapshot) {
 
 export function dirty(doc, draft) { return doc.baseline !== draft; }
 
-export async function saveDocument(doc, draft, write) {
-  // A native EditorState can still be changed programmatically in readonly mode.
+export async function saveDocument(doc, draft, write, writeRemote) {
   // Never pass a remote path to Herdr's local-only writeTextFile.
-  if (doc.machine !== null) return false;
+  if (doc.machine !== null && !writeRemote) return false;
   if (doc.saving || !dirty(doc, draft)) return false;
   doc.saving = true;
   try {
     const text = doc.bom + (doc.eol === '\n' ? draft : draft.replace(/\n/g, '\r\n'));
     // The host compares the exact saved snapshot, not the editor's normalized value.
-    await write(doc.path, text, doc.snapshot);
+    if (doc.machine === null) await write(doc.path, text, doc.snapshot);
+    else await writeRemote(doc.machine, doc.path, text, doc.snapshot);
     doc.snapshot = text;
     doc.baseline = draft;
     return true;

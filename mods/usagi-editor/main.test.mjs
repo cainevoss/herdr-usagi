@@ -13,7 +13,7 @@ registerHooks({ resolve(specifier, context, next) {
   return next(specifier, context);
 }, load(url, context, next) {
   const bridge = {
-    'test:herdr': `export const {checking, exec, focused, nextCommand, pickFolder, props, readTextFile, settings, spaces, theme, writeTextFile} = globalThis.editorHost;`,
+    'test:herdr': `export const {appHome, checking, exec, focused, nextCommand, pickFolder, props, readTextFile, settings, spaces, theme, writeTextFile} = globalThis.editorHost;`,
     'test:gpui-kit': `export class View {}; export const div = () => ({});`,
     'test:gpui-base': `export const h_flex = () => ({}), v_flex = h_flex; export const Input = {}, Editor = {}; export const InputState = {new: () => ({on() {}})}, EditorState = globalThis.editorState;`,
   }[url];
@@ -27,6 +27,7 @@ let remoteAvailable = true;
 let blockProps = null;
 let activeSpace = {id: 'local', machine: null, folder: '/local/project'};
 globalThis.editorHost = {
+  appHome: () => '/app',
   checking: () => false,
   props: () => blockProps,
   focused: () => ({space: activeSpace.id, cwd: null}),
@@ -50,7 +51,7 @@ globalThis.editorHost = {
   settings: () => ({}), theme: () => ({}),
 };
 globalThis.editorState = {new({value, readonly}) {
-  return {readonly, value: () => value, set_value(text) { value = text; }, on() {}, focus() {}, release() {}};
+  return {readonly, value: () => value, set_value(text) { value = text; }, selected_range: () => ({start: 0, end: 0}), set_selected_range() {}, on() {}, focus() {}, release() {}};
 }};
 const {default: EditorView} = await import('./main.js');
 
@@ -83,7 +84,7 @@ test('browse a local fixture, edit and save, then retain both versions on confli
   assert.equal(view.confirm.action, 'close');
 });
 
-test('remote tree, preview and reload stay on their machine and never write locally', async t => {
+test('remote files open editable; typing alone writes neither machine and reload stays on the source', async t => {
   const root = await mkdtemp(join(process.env.TMPDIR, 'usagi-editor-remote-test-'));
   t.after(() => rm(root, {recursive: true, force: true}));
   await mkdir(join(root, 'src'));
@@ -98,7 +99,7 @@ test('remote tree, preview and reload stay on their machine and never write loca
   await view.openFile({machine: 'farside', cwd: root, path: 'src/same.txt'}, cx);
   const remote = view.activeDocument();
   assert.equal(remote.machine, 'farside');
-  assert.equal(remote.editor.readonly, true);
+  assert.equal(remote.editor.readonly, false);
   assert.equal(remote.editor.value(), 'remote preview\n');
   await view.openFile({machine: null, path}, cx);
   const local = view.activeDocument();
@@ -106,14 +107,11 @@ test('remote tree, preview and reload stay on their machine and never write loca
   assert.equal(local.editor.value(), 'local original\n');
   await view.setRoot(root, cx);
   await view.openFile({machine: 'farside', path}, cx);
-  // Programmatic mutation is possible on Herdr's readonly EditorState, so test the handler too.
-  remote.editor.set_value('must not write locally\n');
   const before = localWrites;
-  await view.save(cx);
-  view.findInput = { value: () => 'must' };
-  view.replaceMatch(cx);
+  remote.editor.set_value('an unsaved remote edit\n');
   assert.equal(localWrites, before);
   assert.equal(await readFile(path, 'utf8'), 'local original\n');
+  assert.equal(remoteText, 'remote preview\n');
   remote.editor.set_value('remote preview\n');
   remoteText = 'updated remote preview\n';
   await view.reload(remote, cx);
