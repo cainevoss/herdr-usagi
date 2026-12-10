@@ -150,7 +150,7 @@ herdr-app do layout.switch --name usagi-pixel
 
 ### Hermes Adventure Log
 
-Install the [Hermes observer](mods/usagi-chronicle/usagi_hermes_log/README.md), then enable **Enable Hermes Quest Log** under **Usagi Settings → Hooks**. Completed turns from new local Hermes sessions appear in the **Adventure Log** with short prompt and reply previews. Previews are stored locally and may contain private text. Existing sessions are not included. Conversation-owned entries currently have no character name because they cannot be reliably linked to a Herdr terminal's character assignment.
+Usagi installs the Adventure Log UI, but does not install the optional Hermes observer into Hermes. If **Enable Hermes Quest Log** is greyed out, follow the [observer setup and verification steps](mods/usagi-chronicle/usagi_hermes_log/README.md) on that machine, then turn it on under **Usagi Settings → Hooks**. Completed turns from new local Hermes sessions appear in the **Adventure Log** with short prompt and reply previews. Previews are stored locally and may contain private text. Existing sessions are not included. Conversation-owned entries currently have no character name because they cannot be reliably linked to a Herdr terminal's character assignment.
 
 ## Credits & License
 
