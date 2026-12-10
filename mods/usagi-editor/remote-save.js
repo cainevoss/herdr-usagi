@@ -1,4 +1,4 @@
-const STAGE = /^\.usagi-save-[a-z0-9_]{8}$/;
+const STAGE = /^\.usagi-save-(?:[a-z0-9_]{8}|[0-9a-f]{32})$/;
 const uncertain = 'Remote save outcome is unknown. Keep a copy of your draft and check the remote file before retrying.';
 const unknownReason = new Map([
   ['transport-exit', 'The Herdr command exited without acknowledging the save. Check the connection and remote Python.'],

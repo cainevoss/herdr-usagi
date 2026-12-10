@@ -11,10 +11,10 @@ import secrets
 import stat
 import subprocess
 import sys
-import tempfile
+
 
 LIMIT = 1024 * 1024
-STAGE = re.compile(r'\.usagi-save-[a-z0-9_]{8}')
+STAGE = re.compile(r'\.usagi-save-(?:[a-z0-9_]{8}|[0-9a-f]{32})')
 
 
 class Refused(Exception):
@@ -246,7 +246,9 @@ def main(argv):
         if argv == ['worker']:
             return worker()
         if len(argv) == 2 and argv[0] == 'prepare':
-            return {'status': 'ok', 'stage': Path(tempfile.mkdtemp(prefix='.usagi-save-', dir=argv[1])).name}
+            stage = Path(argv[1]) / ('.usagi-save-' + secrets.token_hex(16))
+            stage.mkdir(mode=0o700)
+            return {'status': 'ok', 'stage': stage.name}
         if len(argv) == 3 and argv[0] == 'cleanup':
             return cleanup(*argv[1:])
         if len(argv) == 5 and argv[0] == 'save':
