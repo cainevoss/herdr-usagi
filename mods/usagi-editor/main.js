@@ -218,7 +218,10 @@ export default class UsagiEditor extends View {
     const doc = documentFrom({machine, path, key}, snapshot), name = leaf(path), t = theme();
     doc.editor = EditorState.new({ language: language(name), value: doc.baseline, readonly: false,
       font_family: settings().font_family, syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.muted, number: t.ansi3, function: t.ansi4 } });
-    doc.editor.on('change', (_event, cx) => cx.notify());
+    doc.editor.on('change', (_event, cx) => {
+      if (!doc.failed) doc.message = '';
+      cx.notify();
+    });
     this.documents.set(key, doc);
     return doc;
   }
@@ -231,9 +234,15 @@ export default class UsagiEditor extends View {
       const saving = saveDocument(doc, doc.editor.value(), writeTextFile, (...args) =>
         remoteWrite({home: appHome(), exec, writeTextFile}, ...args));
       cx.notify();
-      if (await saving) { doc.message = 'Saved'; doc.failed = false; }
+      if (await saving) {
+        doc.failed = false;
+        if (!this.closed && !modifiedFile(doc)) {
+          doc.message = 'Saved';
+          if (this.confirm?.doc === doc) this.confirm = null;
+        }
+      }
     } catch (error) { doc.failed = true; doc.message = `${errorText(error)} Your draft is still open.`; }
-    cx.notify();
+    if (!this.closed) cx.notify();
   }
 
   closeDocument(doc, cx) {
