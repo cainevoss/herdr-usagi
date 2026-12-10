@@ -12,6 +12,18 @@ spec.loader.exec_module(preview)
 
 
 class PreviewTests(unittest.TestCase):
+    def test_invalid_decoder_output_does_not_leave_cache(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory(prefix='usagi-%[literal]-') as root:
+            source = Path(root) / 'source.png'
+            source.write_bytes(b'\x89PNG\r\n\x1a\n')
+            result = subprocess.CompletedProcess([], 0, stdout=b'not a PNG')
+            with patch.object(preview.subprocess, 'run', return_value=result) as run:
+                with self.assertRaisesRegex(ValueError, 'invalid PNG'):
+                    preview.create(root, '', str(source))
+                self.assertEqual(run.call_args.args[0][-1], 'PNG:-')
+            self.assertEqual(list(Path(root).iterdir()), [source])
+
     def test_additional_raster_formats_render_as_a_single_png(self):
         with tempfile.TemporaryDirectory() as root:
             for fmt in ('WEBP', 'GIF', 'BMP', 'TIFF', 'ICO'):

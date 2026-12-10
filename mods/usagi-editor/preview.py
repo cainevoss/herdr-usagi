@@ -79,19 +79,28 @@ def create(home, machine, path):
     directory = Path(tempfile.mkdtemp(prefix='.usagi-preview-', dir=home))
     asset = directory / 'image.png'
     try:
-        run = subprocess.run(['magick', '-limit', 'width', '8192', '-limit', 'height', '8192',
+        try:
+            run = subprocess.run(['magick', '-limit', 'width', '8192', '-limit', 'height', '8192',
                               '-limit', 'memory', '512MiB', '-limit', 'map', '0', '-limit', 'disk', '0',
                               '-limit', 'thread', '2', f'{fmt}:-[0]', '-delete', '1--1', '-auto-orient', '-strip',
-                              '-thumbnail', '1600x1600>', f'PNG:{asset}'], input=data,
+                              '-thumbnail', '1600x1600>', 'PNG:-'], input=data,
                              capture_output=True, timeout=8, check=False)
+        except FileNotFoundError as error:
+            raise ValueError('Image preview requires ImageMagick (magick).') from error
         if run.returncode != 0:
             raise ValueError('Could not decode image within the preview limits.')
-        asset.chmod(0o600)
-        with asset.open('rb') as stream:
-            header = stream.read(24)
+        output = run.stdout
+        if (len(output) < 24 or output[:8] != b'\x89PNG\r\n\x1a\n' or output[12:16] != b'IHDR'):
+            raise ValueError('Image decoder returned an invalid PNG.')
+        width = int.from_bytes(output[16:20], 'big')
+        height = int.from_bytes(output[20:24], 'big')
+        if not (0 < width <= 1600 and 0 < height <= 1600):
+            raise ValueError('Image decoder returned invalid PNG dimensions.')
+        fd = os.open(asset, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, 'wb') as stream:
+            stream.write(output)
         return {'asset': f'{directory.name}/image.png', 'format': fmt,
-                'width': int.from_bytes(header[16:20], 'big'),
-                'height': int.from_bytes(header[20:24], 'big')}
+                'width': width, 'height': height}
     except BaseException:
         asset.unlink(missing_ok=True)
         directory.rmdir()
