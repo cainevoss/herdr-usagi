@@ -251,6 +251,9 @@ def main(argv):
         if len(argv) == 2 and argv[0] == 'prepare':
             stage = Path(argv[1]) / ('.usagi-save-' + secrets.token_hex(16))
             stage.mkdir(mode=0o700)
+            # mkdir succeeded for this unpredictable exclusive name, so this
+            # process owns the new directory; normalize away restrictive umask.
+            stage.chmod(0o700)
             return {'status': 'ok', 'stage': stage.name}
         if len(argv) == 3 and argv[0] == 'cleanup':
             return cleanup(*argv[1:])

@@ -73,6 +73,13 @@ class RemoteBridgeTests(unittest.TestCase):
         self.assertEqual(json.loads(call('cleanup', self.root, '..').stdout)['status'], 'refused')
         self.assertEqual(self.file.read_bytes(), self.baseline)
 
+    def test_new_staging_is_private_under_restrictive_umask(self):
+        result = subprocess.run([sys.executable, BRIDGE, 'prepare', str(self.root)],
+                                capture_output=True, text=True, check=True, timeout=5,
+                                preexec_fn=lambda: os.umask(0o777))
+        name = json.loads(result.stdout)['stage']
+        self.assertEqual(stat.S_IMODE((self.root / name).stat().st_mode), 0o700)
+
     def test_a_concurrent_usagi_save_holding_the_directory_lock_is_refused(self):
         fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
         try:
