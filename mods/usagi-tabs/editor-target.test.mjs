@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { editorTargetForTab } from './lib.js';
+import { editorTargetForTab } from './editor-target.js';
 
 test('editor target prefers focused pane in active tab', () => {
   const focused = { tab: 'active', focused: true };

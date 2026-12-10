@@ -7,11 +7,6 @@
 import { FONT_VERSION, DEFAULT_PROTAGONIST, GROUPS, ROSTER, LEGACY_CHARACTERS, SCENE_IDS, LEGACY_SCENES } from "./manifest-data.js";
 export { FONT_VERSION, DEFAULT_PROTAGONIST, GROUPS, ROSTER, LEGACY_CHARACTERS, SCENE_IDS, LEGACY_SCENES };
 
-export function editorTargetForTab(panes, tabId) {
-  const inTab = panes.filter((pane) => pane.tab === tabId);
-  return inTab.find((pane) => pane.focused) ?? inTab.find((pane) => pane.terminal) ?? inTab[0] ?? null;
-}
-
 const BY_ID = new Map(ROSTER.map((c) => [c.id, c]));
 const GROUP_BY_ID = new Map(GROUPS.map((g) => [g.id, g]));
 export const character = (id) => BY_ID.get(LEGACY_CHARACTERS[id] ?? id) ?? null;
