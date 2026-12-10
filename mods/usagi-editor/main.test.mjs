@@ -26,15 +26,20 @@ let remoteText = 'remote preview\n';
 let localWrites = 0;
 let remoteAvailable = true;
 let blockProps = null;
+let hasFocus = true;
 let activeSpace = {id: 'local', machine: null, folder: '/local/project'};
 globalThis.editorHost = {
   appHome: () => '/app',
   checking: () => false,
   props: () => blockProps,
-  focused: () => ({space: activeSpace.id, cwd: null}),
+  focused: () => hasFocus ? {space: activeSpace.id, cwd: null} : null,
   spaces: () => [activeSpace],
   exec: async (cmd, args, {on, cwd}) => {
     if (on === null) return { ...(await runFile(cmd, args, {cwd})), code: 0 };
+    if (cmd === 'pwd') {
+      remoteCalls.push(['pwd', on]);
+      return {code: 0, stdout: '/remote/home\r\n'};
+    }
     remoteCalls.push(['list', on, args[1]]);
     assert.equal(cmd, 'find');
     return { code: 0, stdout: args[1].endsWith('/src') ? 'f\0same.txt\0' : 'd\0src\0' };
@@ -175,4 +180,28 @@ test('launch reads split props, or falls back to the remote workspace folder', a
     const fallback = await runInit();
     assert.ok(fallback.root.startsWith('/'));
   } finally { blockProps = null; activeSpace = {id: 'local', machine: null, folder: '/local/project'}; }
+});
+
+test('explicit machine without cwd uses that machine home, not the focused workspace path', async () => {
+  const before = remoteCalls.length, jobs = [];
+  const cx = {focus_handle: () => ({}), notify() {}, spawn(fn) {jobs.push(fn);}};
+  blockProps = {machine: 'farside'};
+  try {
+    new EditorView().init(null, cx);
+    await jobs[1](cx);
+    assert.deepEqual(remoteCalls.slice(before), [['pwd', 'farside'], ['list', 'farside', '/remote/home']]);
+  } finally { blockProps = null; }
+});
+
+test('launch without pane focus uses the active remote workspace', async () => {
+  const before = remoteCalls.length, jobs = [];
+  const cx = {focus_handle: () => ({}), notify() {}, spawn(fn) {jobs.push(fn);}};
+  const original = activeSpace;
+  activeSpace = {id: 'remote', active: true, machine: 'farside', folder: '/remote/workspace'};
+  hasFocus = false;
+  try {
+    new EditorView().init(null, cx);
+    await jobs[1](cx);
+    assert.deepEqual(remoteCalls.slice(before), [['list', 'farside', '/remote/workspace']]);
+  } finally { activeSpace = original; hasFocus = true; }
 });

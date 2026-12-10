@@ -53,13 +53,17 @@ export default class UsagiEditor extends View {
     });
     cx.spawn(async cx => {
       try {
-        const here = focused(), space = spaces().find(s => s.id === here?.space);
-        const machine = p?.machine === undefined ? space?.machine ?? null : p.machine;
-        let root = p?.cwd || (space && space.machine === machine ? here?.cwd || space.folder : '') || here?.cwd || space?.folder || '';
+        const here = focused(), available = spaces();
+        const space = available.find(s => s.id === here?.space) ?? available.find(s => s.active);
+        const spaceMachine = space?.machine ?? null;
+        const machine = p?.machine === undefined ? spaceMachine : p.machine;
+        const workspaceCwd = space && spaceMachine === machine
+          ? (here?.space === space.id ? here?.cwd : null) || space.folder : null;
+        let root = p?.cwd || workspaceCwd || '';
         if (!root) {
           const start = await exec('pwd', [], {on: machine, timeout: 5000});
           if (start.code !== 0) throw new Error(start.stderr || 'Could not find the starting folder.');
-          root = start.stdout.replace(/\n$/, '');
+          root = start.stdout.replace(/\r?\n$/, '');
         }
         if (root) await this.setRoot(root, cx, machine);
         if (p?.path) await this.openFile({ ...p, machine, cwd: root }, cx);
