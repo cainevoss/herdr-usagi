@@ -47,11 +47,13 @@ export default class UsagiEditor extends View {
     this.replaceInput.on('submit', (_event, cx) => this.replaceMatch(cx));
     if (checking()) return;
     cx.spawn(async cx => {
-      for (;;) {
-        if (await nextCommand() === 'focus') (this.activeDocument()?.editor ?? this.handle)?.focus();
+      while (!this.closed) {
+        const command = await nextCommand();
+        if (!this.closed && command === 'focus') (this.activeDocument()?.editor ?? this.handle)?.focus();
       }
     });
     cx.spawn(async cx => {
+      if (this.closed) return;
       try {
         const here = focused(), available = spaces();
         const space = available.find(s => s.id === here?.space) ?? available.find(s => s.active);
@@ -68,6 +70,7 @@ export default class UsagiEditor extends View {
         if (root) await this.setRoot(root, cx, machine);
         if (p?.path) await this.openFile({ ...p, machine, cwd: root }, cx);
       } catch (error) {
+        if (this.closed) return;
         this.error = errorText(error);
         cx.notify();
       }
@@ -119,13 +122,15 @@ export default class UsagiEditor extends View {
   }
 
   async chooseFolder(cx) {
+    if (this.closed) return;
     try {
       const path = await pickFolder({ prompt: 'Choose a local folder for Usagi Editor' });
       if (path) await this.setRoot(path, cx);
-    } catch (error) { this.error = errorText(error); cx.notify(); }
+    } catch (error) { if (!this.closed) { this.error = errorText(error); cx.notify(); } }
   }
 
   async setRoot(path, cx, machine = null) {
+    if (this.closed) return;
     let target;
     try { target = fileTarget({path, machine}); }
     catch (error) { this.error = errorText(error); cx.notify(); return; }
@@ -137,6 +142,7 @@ export default class UsagiEditor extends View {
   }
 
   async loadDirectory(path, cx) {
+    if (this.closed) return;
     const folders = this.folders, machine = this.rootMachine;
     const state = { loading: true, expanded: true, entries: [], more: false, error: '' };
     folders.set(path, state);
@@ -151,12 +157,12 @@ export default class UsagiEditor extends View {
     } catch (error) { state.error = errorText(error); }
     finally {
       state.loading = false;
-      if (this.folders === folders) cx.notify();
+      if (!this.closed && this.folders === folders) cx.notify();
     }
   }
 
   async toggleDirectory(path, cx, machine = this.rootMachine) {
-    if (machine !== this.rootMachine) return;
+    if (this.closed || machine !== this.rootMachine) return;
     const state = this.folders.get(path);
     if (!state || (state.error && !state.expanded)) await this.loadDirectory(path, cx);
     else { state.expanded = !state.expanded; cx.notify(); }
@@ -182,6 +188,7 @@ export default class UsagiEditor extends View {
   }
 
   async openFile(request, cx) {
+    if (this.closed) return;
     let target;
     try { target = fileTarget(request); }
     catch (error) { this.error = errorText(error); cx.notify(); return; }
@@ -202,12 +209,13 @@ export default class UsagiEditor extends View {
           else this.loadDocument(target, snapshot);
         }
       } catch (error) {
-        if (this.active === key) {
+        if (!this.closed && this.active === key) {
           this.active = [...this.documents.keys()].at(-1) ?? null;
           this.error = `${address(target)}: ${errorText(error)}`;
         }
       } finally { if (this.opening.get(key) === pending) this.opening.delete(key); }
     }
+    if (this.closed) return;
     const doc = this.documents.get(key);
     if (doc?.editor && this.active === key) {
       const range = locationRange(doc.editor.value(), request.line, request.column);

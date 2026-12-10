@@ -205,3 +205,19 @@ test('launch without pane focus uses the active remote workspace', async () => {
     assert.deepEqual(remoteCalls.slice(before), [['list', 'farside', '/remote/workspace']]);
   } finally { activeSpace = original; hasFocus = true; }
 });
+
+test('closing during startup listing prevents opening the requested file or notifying', async () => {
+  const before = remoteCalls.length, jobs = [];
+  let notifications = 0;
+  const cx = {focus_handle: () => ({}), notify() { notifications++; }, spawn(fn) { jobs.push(fn); }};
+  const view = new EditorView();
+  blockProps = {machine: 'farside', cwd: '/remote', path: '/remote/file.txt'};
+  try {
+    view.init(null, cx);
+    const startup = jobs[1](cx);
+    await view.close();
+    await startup;
+    assert.deepEqual(remoteCalls.slice(before), [['list', 'farside', '/remote']]);
+    assert.equal(notifications, 1);
+  } finally { blockProps = null; }
+});
