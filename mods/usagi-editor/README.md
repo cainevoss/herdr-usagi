@@ -1,6 +1,6 @@
 # Usagi Editor — local and remote editing
 
-A standalone native editor pane for Herdr Desktop 0.1.21 on Linux. It leaves the existing Usagi layout, Files preview, and Changes panel alone. It uses Herdr's built-in editor and file APIs; GNU `find` lists the tree without running a shell.
+A standalone native editor pane for Herdr Desktop 0.1.21 on Linux. The book icon in Usagi's Linux toolbar opens an editor split; the built-in Files and Changes panels remain available. It uses Herdr's built-in editor and file APIs; GNU `find` lists the tree without running a shell.
 
 ## Try it
 
@@ -26,7 +26,7 @@ Remote files open ready to edit, with the machine name visible in the tab and st
 
 Remote editing needs Python 3 on both Linux machines and local `hc` with `exec -i` support (verified with 0.1.23). Install `remote-save.js` and `remote_bridge.py` with the other mod files. There is no service or script to install on the remote machine. The bridge sends content via the existing Herdr connection's stdin, not command-line arguments. Desktop 0.1.21 requires a private local staging directory; the bridge unlinks both staged texts before sending the request. An interrupted local process can leave a private `.usagi-save-*` directory under the Herdr app home.
 
-Remote Save compares the original snapshot on the machine that owns the file, rechecks it immediately before an atomic replacement, preserves basic permissions, and verifies the written bytes before acknowledging success. This is not a filesystem compare-and-swap against an unrelated process writing in the final instant before rename. If a file has already changed or been deleted, the editor keeps your draft and does not recreate or overwrite it. If the connection drops and the outcome is unknown, copy your draft elsewhere and check the remote file before retrying. Only existing, single-linked regular UTF-8 files you own and can write are supported; symlinks in the path, special permission bits and extended attributes are refused instead of being silently changed.
+Remote Save compares the original snapshot on the machine that owns the file, rechecks it immediately before an atomic replacement, preserves basic permissions, and verifies the written bytes before acknowledging success. This is not a filesystem compare-and-swap against an unrelated process writing in the final instant before rename. If a file has already changed or been deleted, the editor keeps your draft and does not recreate or overwrite it. If the connection drops and the outcome is unknown, copy your draft elsewhere and check the remote file before retrying. Only existing, single-linked regular UTF-8 files you own and can write are supported. Symlinks in the path, special permission bits, and unsupported extended attributes (including ACLs) are refused. A SELinux label is allowed only when the staged file already has the same label; the bridge never relabels files.
 
 ## Image previews
 
