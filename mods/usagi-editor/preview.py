@@ -4,13 +4,14 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import stat
 import subprocess
 import sys
-import tempfile
+
 
 LIMIT = 4 * 1024 * 1024
-ASSET = re.compile(r'\.usagi-preview-[a-z0-9_]{8}/image\.png')
+ASSET = re.compile(r'\.usagi-preview-(?:[a-z0-9_]{8}|[0-9a-f]{32})/image\.png')
 
 
 def read_image(path):
@@ -76,7 +77,8 @@ def create(home, machine, path):
         fmt = 'ICO'
     else:
         raise ValueError('Preview requires a supported raster image.')
-    directory = Path(tempfile.mkdtemp(prefix='.usagi-preview-', dir=home))
+    directory = Path(home) / ('.usagi-preview-' + secrets.token_hex(16))
+    directory.mkdir(mode=0o700)
     asset = directory / 'image.png'
     try:
         try:
