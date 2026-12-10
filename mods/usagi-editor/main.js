@@ -122,7 +122,7 @@ export default class UsagiEditor extends View {
     cx.notify();
     try {
       // No shell: path is a single absolute argv value; NUL records preserve spaces and newlines.
-      const out = await exec('find', ['-P', path, '-mindepth', '1', '-maxdepth', '1', '-printf', '%y\\0%f\\0'], { on: machine, timeout: 5000 });
+      const out = await exec('find', ['-H', path, '-mindepth', '1', '-maxdepth', '1', '-printf', '%y\\0%f\\0'], { on: machine, timeout: 5000 });
       if (out.code !== 0) throw new Error(out.stderr?.trim() || 'Could not list this folder.');
       const entries = directoryEntries(out.stdout);
       state.entries = entries.slice(0, LIMIT);

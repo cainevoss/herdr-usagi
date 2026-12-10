@@ -63,10 +63,15 @@ test('browse a local fixture, edit and save, then retain both versions on confli
   const file = join(root, 'src', '- a\nb.js');
   await writeFile(file, 'first\n');
   await symlink('/etc/passwd', join(root, 'link'));
+  const linked = join(root, 'linked-start');
+  await symlink(join(root, 'src'), linked);
   const cx = {notify() {}, spawn(fn) {this.task = fn(this);}};
   const view = new EditorView();
   await view.setRoot(root, cx);
   assert.deepEqual(view.treeRows().map(row => row.name), ['src']);
+  const linkedView = new EditorView();
+  await linkedView.setRoot(linked, cx);
+  assert.deepEqual(linkedView.treeRows().map(row => row.name), ['- a\nb.js']);
   await view.toggleDirectory(join(root, 'src'), cx);
   assert.deepEqual(view.treeRows().map(row => row.name), ['src', '- a\nb.js']);
   await view.openFile({machine: null, path: file}, cx);
