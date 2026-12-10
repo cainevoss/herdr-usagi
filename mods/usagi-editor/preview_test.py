@@ -2,6 +2,7 @@ import importlib.util
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -12,13 +13,26 @@ spec.loader.exec_module(preview)
 
 
 class PreviewTests(unittest.TestCase):
+    def test_decoder_capture_stops_on_excess_output(self):
+        with self.assertRaisesRegex(ValueError, 'output exceeds'):
+            preview.bounded_decode([sys.executable, '-c', 'import os; os.write(1, b"x" * 1000000)'], b'', 2, 1024)
+
+    def test_decoder_capture_can_drain_and_feed_concurrently(self):
+        command = [sys.executable, '-c', 'import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())']
+        data = b'x' * 200000
+        self.assertEqual(preview.bounded_decode(command, data, 2, len(data)), data)
+
+    def test_decoder_capture_honors_deadline_after_output_closes(self):
+        command = [sys.executable, '-c', 'import os,time; os.close(1); time.sleep(10)']
+        with self.assertRaises(subprocess.TimeoutExpired):
+            preview.bounded_decode(command, b'', 0.2, 1024)
+
     def test_invalid_decoder_output_does_not_leave_cache(self):
         from unittest.mock import patch
         with tempfile.TemporaryDirectory(prefix='usagi-%[literal]-') as root:
             source = Path(root) / 'source.png'
             source.write_bytes(b'\x89PNG\r\n\x1a\n')
-            result = subprocess.CompletedProcess([], 0, stdout=b'not a PNG')
-            with patch.object(preview.subprocess, 'run', return_value=result) as run:
+            with patch.object(preview, 'bounded_decode', return_value=b'not a PNG') as run:
                 with self.assertRaisesRegex(ValueError, 'invalid PNG'):
                     preview.create(root, '', str(source))
                 self.assertEqual(run.call_args.args[0][-1], 'PNG:-')

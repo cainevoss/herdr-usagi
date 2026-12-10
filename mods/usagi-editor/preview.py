@@ -5,9 +5,11 @@ import os
 from pathlib import Path
 import re
 import secrets
+import selectors
 import stat
 import subprocess
 import sys
+import time
 
 
 LIMIT = 4 * 1024 * 1024
@@ -62,6 +64,51 @@ def fetch(machine, path):
     return data
 
 
+def bounded_decode(args, data, timeout, limit):
+    deadline = time.monotonic() + timeout
+    output = bytearray()
+    remaining_input = memoryview(data)
+    with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, bufsize=0) as process:
+        assert process.stdin is not None and process.stdout is not None
+        try:
+            with selectors.DefaultSelector() as io:
+                for stream, mode in ((process.stdin, selectors.EVENT_WRITE), (process.stdout, selectors.EVENT_READ)):
+                    os.set_blocking(stream.fileno(), False)
+                    io.register(stream, mode)
+                while io.get_map():
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or not (events := io.select(remaining)):
+                        raise subprocess.TimeoutExpired(args, timeout)
+                    for key, mode in events:
+                        stream = process.stdin if mode == selectors.EVENT_WRITE else process.stdout
+                        try:
+                            if mode == selectors.EVENT_WRITE:
+                                if remaining_input:
+                                    remaining_input = remaining_input[os.write(key.fd, remaining_input[:65536]):]
+                                if remaining_input:
+                                    continue
+                            else:
+                                chunk = os.read(key.fd, min(65536, limit + 1 - len(output)))
+                                if chunk:
+                                    output.extend(chunk)
+                                    if len(output) > limit:
+                                        raise ValueError('Image decoder output exceeds the preview limit.')
+                                    continue
+                        except BlockingIOError:
+                            continue
+                        except BrokenPipeError:
+                            pass
+                        io.unregister(stream)
+                        stream.close()
+            if process.wait(timeout=max(0, deadline - time.monotonic())) != 0:
+                raise ValueError('Could not decode image within the preview limits.')
+        finally:
+            if process.poll() is None:
+                process.kill()
+    return output
+
+
 def create(home, machine, path):
     data = fetch(machine, path)
     if data.startswith(b'\x89PNG\r\n\x1a\n'):
@@ -83,16 +130,13 @@ def create(home, machine, path):
     directory = None
     try:
         try:
-            run = subprocess.run(['magick', '-limit', 'width', '8192', '-limit', 'height', '8192',
+            output = bounded_decode(['magick', '-limit', 'width', '8192', '-limit', 'height', '8192',
                               '-limit', 'memory', '512MiB', '-limit', 'map', '0', '-limit', 'disk', '0',
                               '-limit', 'thread', '2', f'{fmt}:-[0]', '-delete', '1--1', '-auto-orient', '-strip',
-                              '-thumbnail', '1600x1600>', 'PNG:-'], input=data,
-                             capture_output=True, timeout=8, check=False)
+                              '-thumbnail', '1600x1600>', '-depth', '8', 'PNG:-'], data, 8, 16 * 1024 * 1024)
         except FileNotFoundError as error:
             raise ValueError('Image preview requires ImageMagick (magick).') from error
-        if run.returncode != 0:
-            raise ValueError('Could not decode image within the preview limits.')
-        output = run.stdout
+
         if (len(output) < 24 or output[:8] != b'\x89PNG\r\n\x1a\n' or output[12:16] != b'IHDR'):
             raise ValueError('Image decoder returned an invalid PNG.')
         width = int.from_bytes(output[16:20], 'big')
