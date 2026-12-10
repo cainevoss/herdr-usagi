@@ -234,9 +234,11 @@ def forward(home, name, machine, path):
         ack = json.loads(result.stdout) if result.returncode == 0 else None
         if isinstance(ack, dict) and ack.get('status') in ('ok', 'refused', 'conflict', 'unknown'):
             return ack
-    except (subprocess.TimeoutExpired, ValueError):
-        pass
-    return {'status': 'unknown'}
+        return {'status': 'unknown', 'reason': 'transport-exit' if result.returncode else 'invalid-ack'}
+    except subprocess.TimeoutExpired:
+        return {'status': 'unknown', 'reason': 'timeout'}
+    except ValueError:
+        return {'status': 'unknown', 'reason': 'invalid-ack'}
 
 
 def main(argv):

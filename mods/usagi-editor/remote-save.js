@@ -1,5 +1,10 @@
 const STAGE = /^\.usagi-save-[a-z0-9_]{8}$/;
 const uncertain = 'Remote save outcome is unknown. Keep a copy of your draft and check the remote file before retrying.';
+const unknownReason = new Map([
+  ['transport-exit', 'The Herdr command exited without acknowledging the save. Check the connection and remote Python.'],
+  ['invalid-ack', 'The remote worker did not return a valid acknowledgment.'],
+  ['timeout', 'The remote save timed out.'],
+]);
 
 // The installed Herdr exec() does not expose stdin. Stage the two texts in a
 // private directory and pass only references to the local bridge. It removes
@@ -30,7 +35,8 @@ export async function remoteWrite({home, exec, writeTextFile}, machine, path, te
     if (result?.status === 'conflict' || result?.status === 'refused') {
       throw new Error(result.message || 'The remote save was refused.');
     }
-    throw new Error(uncertain);
+    const reason = unknownReason.get(result?.reason);
+    throw new Error(reason ? `${uncertain} ${reason}` : uncertain);
   } finally {
     // Cleanup is also done by the bridge before transport. This catches ordinary
     // early failures without masking the write result.

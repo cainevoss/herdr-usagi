@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { remoteWrite } from './remote-save.js';
 
-function host(status) {
+function host(status, reason = undefined) {
   const calls = [];
   const privateWrites = [];
   return {
@@ -13,7 +13,7 @@ function host(status) {
       assert.equal(cmd, 'python3');
       assert.equal(options.on, null);
       if (args[1] === 'prepare') return {code: 0, stdout: '{"status":"ok","stage":".usagi-save-test_789"}'};
-      if (args[1] === 'save') return {code: 0, stdout: JSON.stringify({status, message: 'The remote file changed.'})};
+      if (args[1] === 'save') return {code: 0, stdout: JSON.stringify({status, reason, message: 'The remote file changed.'})};
       return {code: 0, stdout: '{"status":"ok"}'};
     },
   };
@@ -46,4 +46,10 @@ test('a failed local stage never calls save', async () => {
   api.writeTextFile = async () => { throw new Error('no space left'); };
   await assert.rejects(remoteWrite(api, 'farside', '/file', 'new', 'old'), /no space left/i);
   assert.deepEqual(api.calls.map(([op]) => op), ['prepare', 'cleanup']);
+});
+
+test('a transport timeout gives a diagnostic without making the outcome certain', async () => {
+  const api = host('unknown', 'timeout');
+  await assert.rejects(remoteWrite(api, 'farside', '/file', 'new', 'old'), /outcome is unknown.*timed out/i);
+  assert.equal(api.calls.filter(([op]) => op === 'save').length, 1);
 });
