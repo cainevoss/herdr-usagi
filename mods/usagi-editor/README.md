@@ -32,7 +32,7 @@ Remote Save compares the original snapshot on the machine that owns the file, re
 
 Click a PNG, JPEG (`.jpg` or `.jpeg`), WebP, GIF, BMP, TIFF (`.tif` or `.tiff`), or ICO file to open a read-only preview. Animated and multi-image files show only the first frame or page. The preview fits inside the pane without stretching, shows the source machine and path, and supports Reload. It has no Save action and never modifies the original. SVG, PDF and video previews are not included.
 
-Install `preview.py` alongside the other mod files. Previews use Python 3 and local ImageMagick (`magick`); on remote Linux machines only Python 3 is needed. Remote images are read over the existing Herdr connection. The helper accepts up to 4 MiB per input, validates the format and limits decoding, and generates a PNG of at most 1600 × 1600 pixels. The private `.usagi-preview-*` directories in Herdr's app home are removed when previews close normally; an interrupted process can leave a cache behind.
+Install `preview.py` alongside the other mod files. Previews use Python 3 and local ImageMagick (`magick`); on remote Linux machines only Python 3 is needed. The helper accepts up to 32 MiB for local images and 4 MiB for images transferred over the Herdr connection. It validates the format and limits decoding, then generates a PNG of at most 1600 × 1600 pixels. The private `.usagi-preview-*` directories in Herdr's app home are removed when previews close normally; an interrupted process can leave a cache behind.
 
 Agent-output link handling, file creation/rename/delete, project-wide search, and docking next to Files/Changes are not included. The open request is `{ machine, cwd, path, line?, column? }` so a later link handler can use the same entry point.
 

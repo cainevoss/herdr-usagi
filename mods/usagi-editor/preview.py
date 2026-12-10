@@ -12,29 +12,33 @@ import sys
 import time
 
 
-LIMIT = 4 * 1024 * 1024
+MIB = 1024 * 1024
+LOCAL_LIMIT = 32 * MIB
+# Remote input is returned as base64 JSON within Herdr Core's stdout budget.
+REMOTE_LIMIT = 4 * MIB
 ASSET = re.compile(r'\.usagi-preview-(?:[a-z0-9_]{8}|[0-9a-f]{32})/image\.png')
 
 
-def read_image(path):
+def read_image(path, limit):
     if not os.path.isabs(path):
         raise ValueError('An absolute image path is required.')
+    too_large = f'Image exceeds the {limit // MIB} MiB preview limit.'
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, 'rb') as stream:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode):
             raise ValueError('Only regular image files can be previewed.')
-        if info.st_size > LIMIT:
-            raise ValueError('Image exceeds the 4 MiB preview limit.')
-        data = stream.read(LIMIT + 1)
-    if len(data) > LIMIT:
-        raise ValueError('Image exceeds the 4 MiB preview limit.')
+        if info.st_size > limit:
+            raise ValueError(too_large)
+        data = stream.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError(too_large)
     return data
 
 
 def fetch(machine, path):
     if not machine:
-        return read_image(path)
+        return read_image(path, LOCAL_LIMIT)
     # Run only the bounded reader on the source machine; decode locally.
     code = Path(__file__).read_text(encoding='utf-8')
     result = subprocess.run(['hc', 'exec', '--on=' + machine, '--timeout', '7',
@@ -59,8 +63,8 @@ def fetch(machine, path):
         data = base64.b64decode(encoded, validate=True)
     except ValueError as error:
         raise ValueError('Invalid remote image response.') from error
-    if len(data) > LIMIT:
-        raise ValueError('Image exceeds the 4 MiB preview limit.')
+    if len(data) > REMOTE_LIMIT:
+        raise ValueError(f'Image exceeds the {REMOTE_LIMIT // MIB} MiB preview limit.')
     return data
 
 
@@ -184,7 +188,7 @@ def main(args):
         if args[0] not in expected or len(args) != expected[args[0]]:
             raise ValueError('Invalid preview arguments.')
         if args[0] == 'read':
-            return {'data': base64.b64encode(read_image(args[1])).decode('ascii')}
+            return {'data': base64.b64encode(read_image(args[1], REMOTE_LIMIT)).decode('ascii')}
         if args[0] == 'create':
             return create(*args[1:])
         if args[0] == 'remove':

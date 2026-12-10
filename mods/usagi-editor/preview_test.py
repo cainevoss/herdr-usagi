@@ -120,7 +120,26 @@ class PreviewTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, '4 MiB'):
                 preview.fetch('machine', '/image.png')
 
-    def test_rejects_non_images_large_inputs_and_nonregular_files(self):
+    def test_local_preview_accepts_an_image_over_the_remote_limit(self):
+        with tempfile.TemporaryDirectory() as root:
+            source = Path(root) / 'large.bmp'
+            subprocess.run(['magick', '-size', '1600x1000', 'xc:red', '-type', 'TrueColor', f'BMP3:{source}'], check=True)
+            self.assertGreater(source.stat().st_size, 4 * 1024 * 1024)
+            result = preview.create(root, '', str(source))
+            self.assertEqual((result['width'], result['height']), (1600, 1000))
+            self.assertEqual((Path(root) / result['asset']).read_bytes()[:8], b'\x89PNG\r\n\x1a\n')
+
+    def test_local_and_remote_reader_report_their_own_input_limits(self):
+        with tempfile.TemporaryDirectory() as root:
+            source = Path(root) / 'large.bmp'
+            with source.open('wb') as stream:
+                stream.truncate(4 * 1024 * 1024 + 1)
+            self.assertIn('4 MiB', preview.main(['read', str(source)])['error'])
+            with source.open('wb') as stream:
+                stream.truncate(32 * 1024 * 1024 + 1)
+            self.assertIn('32 MiB', preview.main(['create', root, '', str(source)])['error'])
+
+    def test_rejects_non_images_and_nonregular_files(self):
         with tempfile.TemporaryDirectory() as root:
             p = Path(root) / 'bad.png'
             p.write_bytes(b'<svg/>')
@@ -128,10 +147,6 @@ class PreviewTests(unittest.TestCase):
                 preview.create(root, '', str(p))
             p.write_bytes(b'\x89PNG\r\n\x1a\n')
             with self.assertRaisesRegex(ValueError, 'decode'):
-                preview.create(root, '', str(p))
-            with p.open('wb') as f:
-                f.truncate(preview.LIMIT + 1)
-            with self.assertRaisesRegex(ValueError, 'limit'):
                 preview.create(root, '', str(p))
             p.unlink()
             os.mkfifo(p)
