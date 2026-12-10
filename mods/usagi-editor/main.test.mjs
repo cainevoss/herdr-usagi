@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { mkdtemp, readFile, writeFile, mkdir, symlink, rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { promisify } from 'node:util';
 import { execFile } from 'node:child_process';
 
@@ -56,7 +57,7 @@ globalThis.editorState = {new({value, readonly}) {
 const {default: EditorView} = await import('./main.js');
 
 test('browse a local fixture, edit and save, then retain both versions on conflict', async t => {
-  const root = await mkdtemp(join(process.env.TMPDIR, 'usagi-editor-test-'));
+  const root = await mkdtemp(join(tmpdir(), 'usagi-editor-test-'));
   t.after(() => rm(root, {recursive: true, force: true}));
   await mkdir(join(root, 'src'));
   const file = join(root, 'src', '- a\nb.js');
@@ -85,7 +86,7 @@ test('browse a local fixture, edit and save, then retain both versions on confli
 });
 
 test('remote files open editable; typing alone writes neither machine and reload stays on the source', async t => {
-  const root = await mkdtemp(join(process.env.TMPDIR, 'usagi-editor-remote-test-'));
+  const root = await mkdtemp(join(tmpdir(), 'usagi-editor-remote-test-'));
   t.after(() => rm(root, {recursive: true, force: true}));
   await mkdir(join(root, 'src'));
   const path = join(root, 'src', 'same.txt');
