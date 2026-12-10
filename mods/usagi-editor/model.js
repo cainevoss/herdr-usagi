@@ -1,6 +1,8 @@
-// Linux local paths for this first backend. Never resolve against a later focus.
-export function localFile({ machine = null, cwd, path }) {
-  if (machine !== null) throw new Error('Remote files are not supported yet.');
+// POSIX paths on either machine. Never resolve against a later focus.
+export function fileTarget({ machine = null, cwd, path }) {
+  if (machine !== null && (typeof machine !== 'string' || !machine.trim() || machine.includes('\0'))) {
+    throw new Error('Invalid machine.');
+  }
   if (typeof path !== 'string' || !path || path.includes('\0')) throw new Error('Invalid path.');
   const input = path.startsWith('/') ? path : typeof cwd === 'string' && cwd.startsWith('/') && !cwd.includes('\0') ? `${cwd}/${path}` : '';
   if (!input) throw new Error('An absolute file path or working directory is required.');
@@ -9,7 +11,8 @@ export function localFile({ machine = null, cwd, path }) {
     if (part === '..') parts.pop();
     else if (part && part !== '.') parts.push(part);
   }
-  return `/${parts.join('/')}`;
+  const resolved = `/${parts.join('/')}`;
+  return { machine, path: resolved, key: JSON.stringify([machine, resolved]) };
 }
 
 export function directoryEntries(stdout) {
@@ -25,7 +28,7 @@ export function directoryEntries(stdout) {
   return entries.sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === 'd' ? -1 : 1));
 }
 
-export function documentFrom(path, snapshot) {
+export function documentFrom(target, snapshot) {
   if (typeof snapshot !== 'string') throw new Error('This file no longer exists.');
   if (snapshot.includes('\0')) throw new Error('Binary files cannot be edited.');
   const bom = snapshot.startsWith('\uFEFF') ? '\uFEFF' : '';
@@ -33,12 +36,15 @@ export function documentFrom(path, snapshot) {
   if (body.replace(/\r\n/g, '').includes('\r') || (eol === '\r\n' && body.replace(/\r\n/g, '').includes('\n'))) {
     throw new Error('Mixed or unsupported line endings: this file was not opened for editing.');
   }
-  return { path, snapshot, baseline: body.replace(/\r\n/g, '\n'), bom, eol, saving: false };
+  return { ...target, snapshot, baseline: body.replace(/\r\n/g, '\n'), bom, eol, saving: false };
 }
 
 export function dirty(doc, draft) { return doc.baseline !== draft; }
 
 export async function saveDocument(doc, draft, write) {
+  // A native EditorState can still be changed programmatically in readonly mode.
+  // Never pass a remote path to Herdr's local-only writeTextFile.
+  if (doc.machine !== null) return false;
   if (doc.saving || !dirty(doc, draft)) return false;
   doc.saving = true;
   try {

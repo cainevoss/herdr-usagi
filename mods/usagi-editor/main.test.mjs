@@ -13,25 +13,44 @@ registerHooks({ resolve(specifier, context, next) {
   return next(specifier, context);
 }, load(url, context, next) {
   const bridge = {
-    'test:herdr': `export const {checking, exec, focused, nextCommand, pickFolder, readTextFile, settings, spaces, theme, writeTextFile} = globalThis.editorHost;`,
+    'test:herdr': `export const {checking, exec, focused, nextCommand, pickFolder, props, readTextFile, settings, spaces, theme, writeTextFile} = globalThis.editorHost;`,
     'test:gpui-kit': `export class View {}; export const div = () => ({});`,
-    'test:gpui-base': `export const h_flex = () => ({}), v_flex = h_flex; export const Input = {}, Editor = {}; export const InputState = {}, EditorState = globalThis.editorState;`,
+    'test:gpui-base': `export const h_flex = () => ({}), v_flex = h_flex; export const Input = {}, Editor = {}; export const InputState = {new: () => ({on() {}})}, EditorState = globalThis.editorState;`,
   }[url];
   return bridge ? {format: 'module', source: bridge, shortCircuit: true} : next(url, context);
 }});
 const runFile = promisify(execFile);
+const remoteCalls = [];
+let remoteText = 'remote preview\n';
+let localWrites = 0;
+let remoteAvailable = true;
+let blockProps = null;
+let activeSpace = {id: 'local', machine: null, folder: '/local/project'};
 globalThis.editorHost = {
   checking: () => false,
-  exec: async (cmd, args, options) => ({ ...(await runFile(cmd, args, {cwd: options.cwd})), code: 0 }),
-  readTextFile: path => readFile(path, 'utf8'),
+  props: () => blockProps,
+  focused: () => ({space: activeSpace.id, cwd: null}),
+  spaces: () => [activeSpace],
+  exec: async (cmd, args, {on, cwd}) => {
+    if (on === null) return { ...(await runFile(cmd, args, {cwd})), code: 0 };
+    remoteCalls.push(['list', on, args[1]]);
+    assert.equal(cmd, 'find');
+    return { code: 0, stdout: args[1].endsWith('/src') ? 'f\0same.txt\0' : 'd\0src\0' };
+  },
+  readTextFile: (path, {on}) => {
+    if (on === null) return readFile(path, 'utf8');
+    remoteCalls.push(['read', on, path]);
+    return remoteAvailable ? Promise.resolve(remoteText) : Promise.reject(new Error('machine unavailable'));
+  },
   writeTextFile: async (path, text, expected) => {
+    localWrites++;
     if ((await readFile(path, 'utf8')) !== expected) throw new Error('File changed');
     await writeFile(path, text);
   },
   settings: () => ({}), theme: () => ({}),
 };
-globalThis.editorState = {new({value}) {
-  return {value: () => value, set_value(text) { value = text; }, on() {}, focus() {}, release() {}};
+globalThis.editorState = {new({value, readonly}) {
+  return {readonly, value: () => value, set_value(text) { value = text; }, on() {}, focus() {}, release() {}};
 }};
 const {default: EditorView} = await import('./main.js');
 
@@ -62,6 +81,72 @@ test('browse a local fixture, edit and save, then retain both versions on confli
   view.closeDocument(doc, cx);
   assert.equal(view.activeDocument(), doc);
   assert.equal(view.confirm.action, 'close');
-  await view.openFile({machine: 'remote', path: file}, cx);
-  assert.match(view.error, /remote/i);
+});
+
+test('remote tree, preview and reload stay on their machine and never write locally', async t => {
+  const root = await mkdtemp(join(process.env.TMPDIR, 'usagi-editor-remote-test-'));
+  t.after(() => rm(root, {recursive: true, force: true}));
+  await mkdir(join(root, 'src'));
+  const path = join(root, 'src', 'same.txt');
+  await writeFile(path, 'local original\n');
+  const cx = {notify() {}};
+  const view = new EditorView();
+  await view.setRoot(root, cx, 'farside');
+  assert.deepEqual(view.treeRows().map(row => row.name), ['src']);
+  await view.toggleDirectory(join(root, 'src'), cx);
+  assert.deepEqual(view.treeRows().map(row => row.name), ['src', 'same.txt']);
+  await view.openFile({machine: 'farside', cwd: root, path: 'src/same.txt'}, cx);
+  const remote = view.activeDocument();
+  assert.equal(remote.machine, 'farside');
+  assert.equal(remote.editor.readonly, true);
+  assert.equal(remote.editor.value(), 'remote preview\n');
+  await view.openFile({machine: null, path}, cx);
+  const local = view.activeDocument();
+  assert.notEqual(local, remote);
+  assert.equal(local.editor.value(), 'local original\n');
+  await view.setRoot(root, cx);
+  await view.openFile({machine: 'farside', path}, cx);
+  // Programmatic mutation is possible on Herdr's readonly EditorState, so test the handler too.
+  remote.editor.set_value('must not write locally\n');
+  const before = localWrites;
+  await view.save(cx);
+  view.findInput = { value: () => 'must' };
+  view.replaceMatch(cx);
+  assert.equal(localWrites, before);
+  assert.equal(await readFile(path, 'utf8'), 'local original\n');
+  remote.editor.set_value('remote preview\n');
+  remoteText = 'updated remote preview\n';
+  await view.reload(remote, cx);
+  assert.equal(view.activeDocument().editor.value(), remoteText);
+  remoteAvailable = false;
+  try {
+    await view.reload(view.activeDocument(), cx);
+    assert.match(view.activeDocument().message, /unavailable/);
+    assert.equal(view.activeDocument().editor.value(), remoteText);
+  } finally { remoteAvailable = true; }
+  assert.deepEqual(remoteCalls, [
+    ['list', 'farside', root], ['list', 'farside', join(root, 'src')],
+    ['read', 'farside', path], ['read', 'farside', path], ['read', 'farside', path],
+  ]);
+});
+
+test('launch reads split props, or falls back to the remote workspace folder', async () => {
+  const callsBefore = remoteCalls.length;
+  const runInit = async () => {
+    const jobs = [];
+    const cx = {focus_handle: () => ({}), notify() {}, spawn(fn) {jobs.push(fn);}};
+    const view = new EditorView();
+    view.init(null, cx);
+    await jobs[1](cx); // First job is the long-lived focus command listener.
+  };
+  blockProps = {machine: 'farside', cwd: '/remote/explicit'};
+  try {
+    await runInit();
+    blockProps = null;
+    activeSpace = {id: 'farside/space', machine: 'farside', folder: '/remote/workspace'};
+    await runInit();
+    assert.deepEqual(remoteCalls.slice(callsBefore), [
+      ['list', 'farside', '/remote/explicit'], ['list', 'farside', '/remote/workspace'],
+    ]);
+  } finally { blockProps = null; activeSpace = {id: 'local', machine: null, folder: '/local/project'}; }
 });

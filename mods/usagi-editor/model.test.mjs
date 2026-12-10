@@ -1,13 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { localFile, directoryEntries, documentFrom, dirty, saveDocument, nextMatch, locationRange } from './model.js';
+import { fileTarget, directoryEntries, documentFrom, dirty, saveDocument, nextMatch, locationRange } from './model.js';
 
-test('resolve the opened file once and reject remote requests', () => {
-  assert.equal(localFile({ cwd: '/repo', path: './src/../main.js' }), '/repo/main.js');
-  assert.equal(localFile({ path: '/repo/file with spaces' }), '/repo/file with spaces');
-  assert.throws(() => localFile({ machine: 'remote', cwd: '/repo', path: 'x' }), /remote/i);
-  assert.throws(() => localFile({ path: 'x' }), /absolute/i);
-  assert.throws(() => localFile({ path: '/repo/a\0b' }), /path/i);
+test('resolve a path relative to its source and keep local and remote identities separate', () => {
+  const local = fileTarget({ cwd: '/repo', path: './src/../main.js' });
+  const remote = fileTarget({ machine: 'remote', cwd: '/repo', path: 'main.js' });
+  assert.equal(local.path, '/repo/main.js');
+  assert.equal(remote.path, local.path);
+  assert.notEqual(remote.key, local.key);
+  assert.equal(fileTarget({ path: '/repo/file with spaces' }).path, '/repo/file with spaces');
+  assert.throws(() => fileTarget({ path: 'x' }), /absolute/i);
+  assert.throws(() => fileTarget({ path: '/repo/a\0b' }), /path/i);
+  assert.throws(() => fileTarget({ machine: '', path: '/repo/file' }), /machine/i);
 });
 
 test('the explorer orders directories first and preserves literal spaces and newlines', () => {
@@ -18,7 +22,7 @@ test('the explorer orders directories first and preserves literal spaces and new
 });
 
 test('save uses the original on-disk snapshot and keeps a conflicting draft', async () => {
-  const doc = documentFrom('/repo/file', 'original');
+  const doc = documentFrom(fileTarget({path: '/repo/file'}), 'original');
   let disk = 'agent edit';
   const writer = async (path, next, expected) => {
     assert.equal(path, '/repo/file');
@@ -34,7 +38,7 @@ test('save uses the original on-disk snapshot and keeps a conflicting draft', as
 });
 
 test('save preserves BOM and CRLF and does not mark later typing clean', async () => {
-  const doc = documentFrom('/repo/file', '\uFEFFold\r\nline\r\n');
+  const doc = documentFrom(fileTarget({path: '/repo/file'}), '\uFEFFold\r\nline\r\n');
   assert.equal(doc.baseline, 'old\nline\n');
   let finish;
   const saving = saveDocument(doc, 'new\nline\n', (path, next, expected) => {
@@ -52,9 +56,9 @@ test('save preserves BOM and CRLF and does not mark later typing clean', async (
 
 test('invalid text cannot become an editable document', () => {
   for (const content of [null, 'x\0y', 'one\r\ntwo\n', 'one\rtwo']) {
-    assert.throws(() => documentFrom('/repo/file', content));
+    assert.throws(() => documentFrom(fileTarget({path: '/repo/file'}), content));
   }
-  assert.equal(documentFrom('/repo/blank', '').baseline, '');
+  assert.equal(documentFrom(fileTarget({path: '/repo/blank'}), '').baseline, '');
 });
 
 test('find is literal, wraps, and uses UTF-16 selection offsets', () => {
