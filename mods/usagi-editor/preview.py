@@ -42,17 +42,20 @@ def fetch(machine, path):
         raise ValueError('Could not read the remote image.')
     try:
         report = json.loads(result.stdout)
-        if not isinstance(report, dict):
-            raise ValueError('Invalid remote image response.')
-        if 'error' in report:
-            if not isinstance(report['error'], str):
-                raise ValueError('Invalid remote image response.')
+    except ValueError as error:
+        raise ValueError('Invalid remote image response.') from error
+    if not isinstance(report, dict):
+        raise ValueError('Invalid remote image response.')
+    if 'error' in report:
+        if isinstance(report['error'], str):
             raise ValueError(report['error'])
-        encoded = report.get('data')
-        if not isinstance(encoded, str):
-            raise ValueError('Invalid remote image response.')
+        raise ValueError('Invalid remote image response.')
+    encoded = report.get('data')
+    if not isinstance(encoded, str):
+        raise ValueError('Invalid remote image response.')
+    try:
         data = base64.b64decode(encoded, validate=True)
-    except (json.JSONDecodeError, UnicodeDecodeError, ValueError, TypeError) as error:
+    except ValueError as error:
         raise ValueError('Invalid remote image response.') from error
     if len(data) > LIMIT:
         raise ValueError('Image exceeds the 4 MiB preview limit.')

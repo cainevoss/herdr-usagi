@@ -68,6 +68,13 @@ class PreviewTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     preview.fetch('machine', '/image.png')
 
+    def test_reports_valid_remote_reader_error(self):
+        from unittest.mock import patch
+        response = subprocess.CompletedProcess([], 0, stdout=b'{"error":"Image exceeds the 4 MiB preview limit."}')
+        with patch.object(preview.subprocess, 'run', return_value=response):
+            with self.assertRaisesRegex(ValueError, '4 MiB'):
+                preview.fetch('machine', '/image.png')
+
     def test_rejects_non_images_large_inputs_and_nonregular_files(self):
         with tempfile.TemporaryDirectory() as root:
             p = Path(root) / 'bad.png'
