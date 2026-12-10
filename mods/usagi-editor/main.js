@@ -240,7 +240,7 @@ export default class UsagiEditor extends View {
 
   async save(cx) {
     const doc = this.activeDocument();
-    if (!doc?.editor || doc.saving || doc.reloading) return;
+    if (this.closed || !doc?.editor || doc.saving || doc.reloading || !modifiedFile(doc)) return;
     doc.message = '';
     try {
       const saving = saveDocument(doc, doc.editor.value(), writeTextFile, (...args) =>

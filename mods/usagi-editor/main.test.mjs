@@ -221,3 +221,14 @@ test('closing during startup listing prevents opening the requested file or noti
     assert.equal(notifications, 1);
   } finally { blockProps = null; }
 });
+
+test('saving an unchanged buffer preserves its reload error', async () => {
+  const view = new EditorView(), cx = {notify() {}};
+  const doc = view.loadDocument({machine: 'farside', path: '/repo/file', key: 'file'}, 'unchanged');
+  view.active = doc.key;
+  doc.failed = true;
+  doc.message = 'machine unavailable';
+  await view.save(cx);
+  assert.equal(doc.message, 'machine unavailable');
+  assert.equal(doc.failed, true);
+});
