@@ -288,6 +288,7 @@ export default class UsagiEditor extends View {
       const next = this.loadDocument(doc, snapshot);
       next.message = 'Reloaded';
       doc.editor.release();
+      if (this.active === doc.key) next.editor.focus();
     } catch (error) { doc.failed = true; doc.message = errorText(error); }
     finally { doc.reloading = false; if (!this.closed) cx.notify(); }
   }
