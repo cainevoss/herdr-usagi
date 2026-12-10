@@ -49,6 +49,13 @@ class PreviewTests(unittest.TestCase):
                 preview.remove(root, result['asset'])
                 self.assertFalse(asset.parent.exists())
 
+    def test_rejects_malformed_remote_json_and_non_object_payload(self):
+        from unittest.mock import patch
+        for payload in (b'{', b'[]', b'{"data": 3}', b'{"data": "%%%"}'):
+            with self.subTest(payload=payload), patch.object(preview.subprocess, 'run', return_value=type('Result', (), {'returncode': 0, 'stdout': payload})()):
+                with self.assertRaises(ValueError):
+                    preview.fetch('machine', '/image.png')
+
     def test_rejects_non_images_large_inputs_and_nonregular_files(self):
         with tempfile.TemporaryDirectory() as root:
             p = Path(root) / 'bad.png'
