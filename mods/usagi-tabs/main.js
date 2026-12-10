@@ -3,7 +3,7 @@
 import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents, spaces, panes, terminals, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings, appHome, home, readTextFile, exec, checking, nextCommand } from "herdr";
-import { character, charName, charRole, protagonistOf, facePath, entriesFor, canCommitParty, settle, effectiveGroupStatus, alpha, mix } from "./lib.js";
+import { character, charName, charRole, protagonistOf, facePath, entriesFor, canCommitParty, settle, effectiveGroupStatus, alpha, mix, editorTargetForTab } from "./lib.js";
 import { isUnnamed, tabFacts, projectColor, unnamedTip } from "./names.js";
 import { HUD_HOLD_MS, HUD_LEAVE_MS, zoomPercent, zoomDirection, zoomMeter, zoomTone, zoomCopy, hudPlacement, drawerPlacement } from "./zoom.js";
 
@@ -449,7 +449,7 @@ export default class UsagiTabs extends View {
     const currentTab = shown.find((tab) => tab.active);
     const editorPane = ps.find((p) => p.tab === currentTab?.id && p.mod === "usagi-editor");
     const openEditor = () => {
-      const target = ps.find((p) => p.tab === currentTab?.id && p.focused);
+      const target = editorTargetForTab(ps, currentTab?.id);
       if (!editorPane && !target) return;
       // Hide the old dock without destroying any buffers it may still hold.
       if (panelOpen("files") && find(body, "files")?.content?.mod === "usagi-editor") run("layout.hide", { id: "panel" });
