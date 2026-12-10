@@ -26,6 +26,8 @@ export default class UsagiEditor extends View {
   folders = new Map();
   documents = new Map();
   opening = new Map();
+  previewLoads = new Set();
+  previewRemovals = new Map();
   active = null;
   error = '';
   confirm = null;
@@ -80,21 +82,36 @@ export default class UsagiEditor extends View {
     return data;
   }
 
-  async loadPreview(doc) {
-    const preview = await this.previewCommand('create', doc.machine ?? '', doc.path);
-    if (this.closed) { await this.dropPreview(preview); return null; }
-    return {...doc, preview, reloading: false, failed: false, message: ''};
+  loadPreview(doc) {
+    const pending = this.previewCommand('create', doc.machine ?? '', doc.path).then(async preview => {
+      if (this.closed) { await this.dropPreview(preview); return null; }
+      return {...doc, preview, reloading: false, failed: false, message: ''};
+    }).finally(() => this.previewLoads.delete(pending));
+    this.previewLoads.add(pending);
+    return pending;
   }
 
-  async dropPreview(preview) {
-    if (preview) {
-      try { await this.previewCommand('remove', preview.asset); } catch { /* best effort on shutdown */ }
-    }
+  dropPreview(preview) {
+    if (!preview) return;
+    const {asset} = preview;
+    if (!this.previewRemovals.has(asset)) this.previewRemovals.set(asset,
+      this.previewCommand('remove', asset).catch(() => {}).finally(() => this.previewRemovals.delete(asset)));
+    return this.previewRemovals.get(asset);
   }
 
   async close() {
+    if (this.closed) return;
     this.closed = true;
-    await Promise.allSettled([...this.documents.values()].map(doc => this.dropPreview(doc.preview)));
+    for (const doc of this.documents.values()) {
+      doc.editor?.release();
+      this.dropPreview(doc.preview);
+    }
+    this.findInput?.release?.();
+    this.replaceInput?.release?.();
+    this.documents.clear();
+    this.confirm = null;
+    this.opening.clear();
+    await Promise.allSettled([...this.previewLoads, ...this.previewRemovals.values()]);
   }
 
   async chooseFolder(cx) {
@@ -175,7 +192,7 @@ export default class UsagiEditor extends View {
       const pending = this.opening.get(key);
       try {
         const snapshot = await pending;
-        if (this.closed) return;
+        if (this.closed) { if (preview) await this.dropPreview(snapshot?.preview); return; }
         if (!this.documents.has(key)) {
           if (preview) this.documents.set(key, snapshot);
           else this.loadDocument(target, snapshot);
@@ -229,7 +246,7 @@ export default class UsagiEditor extends View {
     if (this.documents.get(doc.key) !== doc || doc.saving || doc.reloading) return;
     this.documents.delete(doc.key);
     doc.editor?.release();
-    if (doc.preview) cx.spawn(async () => this.dropPreview(doc.preview));
+    this.dropPreview(doc.preview);
     if (this.active === doc.key) this.active = [...this.documents.keys()].at(-1) ?? null;
     cx.notify();
   }
@@ -248,7 +265,8 @@ export default class UsagiEditor extends View {
     try {
       if (doc.preview) {
         const next = await this.loadPreview(doc);
-        if (next) {
+        if (next && this.closed) await this.dropPreview(next.preview);
+        else if (next) {
           this.documents.set(doc.key, next);
           cx.notify();
           await this.dropPreview(doc.preview);
@@ -256,12 +274,13 @@ export default class UsagiEditor extends View {
         return;
       }
       const snapshot = await readTextFile(doc.path, {on: doc.machine});
+      if (this.closed) return;
       if (doc.editor.value() !== originalDraft) throw new Error('The draft changed while reloading. Nothing was discarded.');
       const next = this.loadDocument(doc, snapshot);
       next.message = 'Reloaded';
       doc.editor.release();
     } catch (error) { doc.failed = true; doc.message = errorText(error); }
-    finally { doc.reloading = false; cx.notify(); }
+    finally { doc.reloading = false; if (!this.closed) cx.notify(); }
   }
 
   findNext(cx) {

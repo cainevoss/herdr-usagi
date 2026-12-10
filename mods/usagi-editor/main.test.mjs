@@ -56,6 +56,24 @@ globalThis.editorState = {new({value, readonly}) {
 }};
 const {default: EditorView} = await import('./main.js');
 
+test('closing during a text reload releases handles and never creates a replacement editor', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'usagi-editor-close-'));
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const path = join(root, 'draft.txt');
+  await writeFile(path, 'draft');
+  const view = new EditorView(), cx = {notify() {}};
+  const doc = view.loadDocument({machine: null, path, key: 'local'}, 'draft');
+  let releases = 0;
+  doc.editor.release = () => releases++;
+  const release = () => { releases++; return true; };
+  view.findInput = {release};
+  view.replaceInput = {release};
+  const reload = view.reloadFromDisk(doc, cx);
+  await Promise.all([view.close(), view.close(), reload]);
+  assert.equal(releases, 3);
+  assert.equal(view.documents.size, 0);
+});
+
 test('browse a local fixture, edit and save, then retain both versions on conflict', async t => {
   const root = await mkdtemp(join(tmpdir(), 'usagi-editor-test-'));
   t.after(() => rm(root, {recursive: true, force: true}));
