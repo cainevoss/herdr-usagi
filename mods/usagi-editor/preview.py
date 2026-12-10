@@ -80,9 +80,7 @@ def create(home, machine, path):
         fmt = 'ICO'
     else:
         raise ValueError('Preview requires a supported raster image.')
-    directory = Path(home) / ('.usagi-preview-' + secrets.token_hex(16))
-    directory.mkdir(mode=0o700)
-    asset = directory / 'image.png'
+    directory = None
     try:
         try:
             run = subprocess.run(['magick', '-limit', 'width', '8192', '-limit', 'height', '8192',
@@ -101,14 +99,19 @@ def create(home, machine, path):
         height = int.from_bytes(output[20:24], 'big')
         if not (0 < width <= 1600 and 0 < height <= 1600):
             raise ValueError('Image decoder returned invalid PNG dimensions.')
+        directory = Path(home) / ('.usagi-preview-' + secrets.token_hex(16))
+        directory.mkdir(mode=0o700)
+        asset = directory / 'image.png'
         fd = os.open(asset, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, 'wb') as stream:
             stream.write(output)
         return {'asset': f'{directory.name}/image.png', 'format': fmt,
                 'width': width, 'height': height}
     except BaseException:
-        asset.unlink(missing_ok=True)
-        directory.rmdir()
+        if directory is not None:
+            asset = directory / 'image.png'
+            asset.unlink(missing_ok=True)
+            directory.rmdir()
         raise
 
 
