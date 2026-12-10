@@ -1,0 +1,13 @@
+{
+  "place": "none",
+  "title": "Usagi Editor",
+  "focusable": true,
+  "palette": [
+    {
+      "title": "Usagi: Open Editor beside terminal",
+      "command": "pane.split",
+      "args": { "direction": "right", "mod": "usagi-editor" },
+      "words": "files explorer browse edit source"
+    }
+  ]
+}

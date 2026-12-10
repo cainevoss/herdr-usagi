@@ -1,0 +1,76 @@
+// Linux local paths for this first backend. Never resolve against a later focus.
+export function localFile({ machine = null, cwd, path }) {
+  if (machine !== null) throw new Error('Remote files are not supported yet.');
+  if (typeof path !== 'string' || !path || path.includes('\0')) throw new Error('Invalid path.');
+  const input = path.startsWith('/') ? path : typeof cwd === 'string' && cwd.startsWith('/') && !cwd.includes('\0') ? `${cwd}/${path}` : '';
+  if (!input) throw new Error('An absolute file path or working directory is required.');
+  const parts = [];
+  for (const part of input.split('/')) {
+    if (part === '..') parts.pop();
+    else if (part && part !== '.') parts.push(part);
+  }
+  return `/${parts.join('/')}`;
+}
+
+export function directoryEntries(stdout) {
+  if (!stdout) return [];
+  const fields = stdout.split('\0');
+  if (fields.pop() !== '' || fields.length % 2 !== 0) throw new Error('Incomplete directory listing.');
+  const entries = [];
+  for (let i = 0; i < fields.length; i += 2) {
+    const [kind, name] = [fields[i], fields[i + 1]];
+    // Do not follow directory or file symlinks from the tree.
+    if ((kind === 'd' || kind === 'f') && name && name !== '.' && name !== '..' && !name.includes('/') && !name.includes('\uFFFD')) entries.push({ kind, name });
+  }
+  return entries.sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === 'd' ? -1 : 1));
+}
+
+export function documentFrom(path, snapshot) {
+  if (typeof snapshot !== 'string') throw new Error('This file no longer exists.');
+  if (snapshot.includes('\0')) throw new Error('Binary files cannot be edited.');
+  const bom = snapshot.startsWith('\uFEFF') ? '\uFEFF' : '';
+  const body = snapshot.slice(bom.length), eol = body.includes('\r\n') ? '\r\n' : '\n';
+  if (body.replace(/\r\n/g, '').includes('\r') || (eol === '\r\n' && body.replace(/\r\n/g, '').includes('\n'))) {
+    throw new Error('Mixed or unsupported line endings: this file was not opened for editing.');
+  }
+  return { path, snapshot, baseline: body.replace(/\r\n/g, '\n'), bom, eol, saving: false };
+}
+
+export function dirty(doc, draft) { return doc.baseline !== draft; }
+
+export async function saveDocument(doc, draft, write) {
+  if (doc.saving || !dirty(doc, draft)) return false;
+  doc.saving = true;
+  try {
+    const text = doc.bom + (doc.eol === '\n' ? draft : draft.replace(/\n/g, '\r\n'));
+    // The host compares the exact saved snapshot, not the editor's normalized value.
+    await write(doc.path, text, doc.snapshot);
+    doc.snapshot = text;
+    doc.baseline = draft;
+    return true;
+  } finally {
+    doc.saving = false;
+  }
+}
+
+export function nextMatch(text, query, from) {
+  if (!query) return null;
+  let start = text.indexOf(query, from);
+  if (start < 0 && from > 0) start = text.indexOf(query);
+  return start < 0 ? null : { start, end: start + query.length };
+}
+
+export function locationRange(text, line, column = 1) {
+  if (!Number.isSafeInteger(line) || line < 1) return null;
+  let start = 0;
+  for (let n = 1; n < line; n++) {
+    const next = text.indexOf('\n', start);
+    if (next < 0) return { start: text.length, end: text.length };
+    start = next + 1;
+  }
+  const next = text.indexOf('\n', start), end = next < 0 ? text.length : next;
+  let index = Math.min(end, start + (Number.isSafeInteger(column) && column > 0 ? column - 1 : 0));
+  const unit = text.charCodeAt(index);
+  if (index > start && unit >= 0xDC00 && unit <= 0xDFFF) index--;
+  return { start: index, end: index };
+}
