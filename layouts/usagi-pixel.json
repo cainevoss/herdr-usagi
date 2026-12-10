@@ -233,7 +233,7 @@
                   "id": "panel-body",
                   "type": "stack",
                   "children": [
-                    { "id": "files", "type": "block", "content": { "mod": "files" } },
+                    { "id": "files", "type": "block", "content": { "mod": "usagi-editor" } },
                     { "id": "changes", "type": "block", "content": { "mod": "changes" } }
                   ],
                   "active": "files"
