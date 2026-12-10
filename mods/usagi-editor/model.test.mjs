@@ -64,11 +64,32 @@ test('remote buffers save only through the remote writer on their original machi
   assert.deepEqual(writes, [['farside', '/repo/file', 'new', 'old']]);
 });
 
-test('invalid text cannot become an editable document', () => {
-  for (const content of [null, 'x\0y', 'one\r\ntwo\n', 'one\rtwo']) {
-    assert.throws(() => documentFrom(fileTarget({path: '/repo/file'}), content));
-  }
+test('disk snapshots reject mixed or lone-CR endings while normalizing CRLF', async () => {
+  const crlf = documentFrom(fileTarget({path: '/repo/crlf'}), 'a\r\nb\r\n');
+  assert.equal(crlf.baseline, 'a\nb\n');
+  assert.equal(crlf.eol, '\r\n');
+  for (const content of ['a\rb', 'a\r\nb\n']) assert.throws(() => documentFrom(fileTarget({path: '/repo/file'}), content), /line endings/i);
+  assert.throws(() => documentFrom(fileTarget({path: '/repo/file'}), 'x\0y'), /binary/i);
   assert.equal(documentFrom(fileTarget({path: '/repo/blank'}), '').baseline, '');
+});
+
+test('save normalizes pasted CRLF, rejects NUL, and preserves concurrent typing', async () => {
+  const doc = documentFrom(fileTarget({path: '/repo/file'}), 'old\r\n');
+  let written, finish;
+  const pending = saveDocument(doc, 'pasted\r\ntext', async (_path, text, snapshot) => {
+    written = [text, snapshot]; await new Promise(resolve => { finish = resolve; });
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(written, ['pasted\r\ntext', 'old\r\n']);
+  assert.equal(await saveDocument(doc, 'newer', () => assert.fail()), false);
+  finish();
+  assert.equal(await pending, true);
+  assert.equal(doc.baseline, 'pasted\ntext');
+  assert.equal(dirty(doc, 'pasted\r\ntext'), false);
+  assert.equal(dirty(doc, 'newer'), true);
+  let writes = 0;
+  await assert.rejects(saveDocument(doc, 'bad\0draft', async () => writes++), /binary/i);
+  assert.equal(writes, 0);
 });
 
 test('find is literal, wraps, and uses UTF-16 selection offsets', () => {

@@ -32,27 +32,32 @@ export function documentFrom(target, snapshot) {
   if (typeof snapshot !== 'string') throw new Error('This file no longer exists.');
   if (snapshot.includes('\0')) throw new Error('Binary files cannot be edited.');
   const bom = snapshot.startsWith('\uFEFF') ? '\uFEFF' : '';
-  const body = snapshot.slice(bom.length), eol = body.includes('\r\n') ? '\r\n' : '\n';
-  if (body.replace(/\r\n/g, '').includes('\r') || (eol === '\r\n' && body.replace(/\r\n/g, '').includes('\n'))) {
+  const body = snapshot.slice(bom.length);
+  const withoutCrlf = body.replace(/\r\n/g, '');
+  const eol = body.includes('\r\n') ? '\r\n' : '\n';
+  if (withoutCrlf.includes('\r') || (eol === '\r\n' && withoutCrlf.includes('\n'))) {
     throw new Error('Mixed or unsupported line endings: this file was not opened for editing.');
   }
   return { ...target, snapshot, baseline: body.replace(/\r\n/g, '\n'), bom, eol, saving: false };
 }
 
-export function dirty(doc, draft) { return doc.baseline !== draft; }
+const normalizeDraft = draft => draft.replace(/\r\n?/g, '\n');
+export function dirty(doc, draft) { return doc.baseline !== normalizeDraft(draft); }
 
 export async function saveDocument(doc, draft, write, writeRemote) {
   // Never pass a remote path to Herdr's local-only writeTextFile.
   if (doc.machine !== null && !writeRemote) return false;
   if (doc.saving || !dirty(doc, draft)) return false;
+  if (draft.includes('\0')) throw new Error('Binary files cannot be saved.');
   doc.saving = true;
   try {
-    const text = doc.bom + (doc.eol === '\n' ? draft : draft.replace(/\n/g, '\r\n'));
+    const normalized = normalizeDraft(draft);
+    const text = doc.bom + normalized.replace(/\n/g, doc.eol);
     // The host compares the exact saved snapshot, not the editor's normalized value.
     if (doc.machine === null) await write(doc.path, text, doc.snapshot);
     else await writeRemote(doc.machine, doc.path, text, doc.snapshot);
     doc.snapshot = text;
-    doc.baseline = draft;
+    doc.baseline = normalized;
     return true;
   } finally {
     doc.saving = false;
