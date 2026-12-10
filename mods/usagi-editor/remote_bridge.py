@@ -1,5 +1,6 @@
 """Usagi's Linux remote save worker and local stdin bridge. Standard library only."""
 import base64
+import errno
 import fcntl
 import hashlib
 import json
@@ -43,6 +44,38 @@ def fingerprint(info):
             info.st_mode, info.st_uid, info.st_gid, info.st_nlink)
 
 
+def extended_attributes(fd):
+    """Return xattrs, refusing when the host/filesystem cannot establish them."""
+    if not hasattr(os, 'listxattr'):
+        raise Refused('This host cannot safely inspect file metadata.')
+    try:
+        return os.listxattr(fd)
+    except OSError as error:
+        unsupported = {errno.ENOTSUP, errno.EOPNOTSUPP}
+        if error.errno in unsupported:
+            # ENOTSUP means this filesystem does not implement xattrs; other
+            # errors (including API/permission failures) leave metadata unknown.
+            return []
+        raise Refused('Could not safely inspect file metadata.') from error
+
+
+def supported_metadata(fd):
+    """Inspect and return the only supported xattr state: SELinux or none."""
+    labels = {}
+    for attr in extended_attributes(fd):
+        if attr != 'security.selinux':
+            raise Refused('Files with unsupported extended attributes are not supported.')
+        try:
+            if not hasattr(os, 'getxattr'):
+                raise Refused('This host cannot safely inspect the SELinux label.')
+            labels[attr] = os.getxattr(fd, attr)
+        except Refused:
+            raise
+        except OSError as error:
+            raise Refused('Could not safely inspect the SELinux label.') from error
+    return labels
+
+
 def read_target(dir_fd, name):
     attrs = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
     if not stat.S_ISREG(attrs.st_mode) or attrs.st_nlink != 1:
@@ -54,12 +87,13 @@ def read_target(dir_fd, name):
             raise Conflict('The target changed while it was opened.')
         if before.st_uid != os.geteuid() or not before.st_mode & stat.S_IWUSR:
             raise Refused('Save requires a file you own and can write.')
-        if before.st_mode & (stat.S_ISUID | stat.S_ISGID | stat.S_ISVTX) or os.listxattr(fd):
+        labels = supported_metadata(fd)
+        if before.st_mode & (stat.S_ISUID | stat.S_ISGID | stat.S_ISVTX):
             raise Refused('Files with special mode bits or extended attributes are not supported.')
         data = current.read(LIMIT + 1)
         if fingerprint(os.fstat(fd)) != fingerprint(before):
             raise Conflict('The file changed while it was read.')
-    return before, validate_text(data)
+    return before, validate_text(data), labels
 
 
 def replace_checked(path, expected, draft):
@@ -79,7 +113,7 @@ def replace_checked(path, expected, draft):
             fcntl.flock(dir_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
             raise Refused('Another Usagi save is active in this folder. Try again when it finishes.') from error
-        original, content = read_target(dir_fd, path.name)
+        original, content, labels = read_target(dir_fd, path.name)
         if digest(content) != expected:
             raise Conflict('The remote file changed outside Usagi.')
         name = '.usagi-write-' + secrets.token_hex(16)
@@ -88,6 +122,9 @@ def replace_checked(path, expected, draft):
         temp = name
         with os.fdopen(fd, 'wb') as output:
             output.write(draft)
+            # Never mutate xattrs: inherited ACLs or differing labels refuse.
+            if supported_metadata(fd) != labels:
+                raise Refused('The staged file metadata does not match the target.')
             if os.fstat(fd).st_gid != original.st_gid:
                 os.fchown(fd, -1, original.st_gid)
             os.fchmod(fd, stat.S_IMODE(original.st_mode))
@@ -95,16 +132,22 @@ def replace_checked(path, expected, draft):
             os.fsync(fd)
         # Recheck immediately before rename. This is not a filesystem CAS against
         # an unrelated writer racing the final check-to-rename interval.
-        current, current_text = read_target(dir_fd, path.name)
+        current, current_text, current_labels = read_target(dir_fd, path.name)
         if (fingerprint(current) != fingerprint(original) or digest(current_text) != expected
+                or current_labels != labels
                 or not os.path.samestat(os.fstat(dir_fd), os.stat(path.parent, follow_symlinks=False))):
             raise Conflict('The remote file or its folder changed while saving.')
         os.replace(temp, path.name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
         temp = None
         replaced = True
-        os.fsync(dir_fd)
-        _, saved = read_target(dir_fd, path.name)
-        if saved != draft or not os.path.samestat(os.fstat(dir_fd), os.stat(path.parent, follow_symlinks=False)):
+        try:
+            os.fsync(dir_fd)
+        except OSError:
+            # Replacement happened; do not claim success or suppress durability failure.
+            raise
+        _, saved, saved_labels = read_target(dir_fd, path.name)
+        if (saved != draft or saved_labels != labels
+                or not os.path.samestat(os.fstat(dir_fd), os.stat(path.parent, follow_symlinks=False))):
             return {'status': 'unknown'}
         return {'status': 'ok'}
     except (OSError, Conflict, Refused) as error:
