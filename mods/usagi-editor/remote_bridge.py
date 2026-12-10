@@ -144,11 +144,14 @@ def replace_checked(path, expected, draft):
             os.fsync(dir_fd)
         except OSError:
             # Replacement happened; do not claim success or suppress durability failure.
-            raise
-        _, saved, saved_labels = read_target(dir_fd, path.name)
+            return {'status': 'unknown', 'reason': 'directory-fsync'}
+        try:
+            _, saved, saved_labels = read_target(dir_fd, path.name)
+        except (OSError, Conflict, Refused):
+            return {'status': 'unknown', 'reason': 'final-verification'}
         if (saved != draft or saved_labels != labels
                 or not os.path.samestat(os.fstat(dir_fd), os.stat(path.parent, follow_symlinks=False))):
-            return {'status': 'unknown'}
+            return {'status': 'unknown', 'reason': 'final-verification'}
         return {'status': 'ok'}
     except (OSError, Conflict, Refused) as error:
         if replaced:
