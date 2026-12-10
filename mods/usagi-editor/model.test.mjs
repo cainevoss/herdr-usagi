@@ -21,6 +21,13 @@ test('the explorer orders directories first and preserves literal spaces and new
   assert.throws(() => directoryEntries('d\0'), /incomplete/i);
 });
 
+test('accepts only immediate relative children in local find records', () => {
+  assert.deepEqual(directoryEntries('d\0./src\0f\0./- %s\nback\\slash.txt\0f\0./nested/a\0f\0/elsewhere/b\0d\0./.\0d\0./..\0', true), [
+    {kind: 'd', name: 'src'}, {kind: 'f', name: '- %s\nback\\slash.txt'},
+  ]);
+  assert.throws(() => directoryEntries('f\0./truncated', true), /incomplete/i);
+});
+
 test('save uses the original on-disk snapshot and keeps a conflicting draft', async () => {
   const doc = documentFrom(fileTarget({path: '/repo/file'}), 'original');
   let disk = 'agent edit';

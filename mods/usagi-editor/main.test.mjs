@@ -22,6 +22,7 @@ registerHooks({ resolve(specifier, context, next) {
 }});
 const runFile = promisify(execFile);
 const remoteCalls = [];
+let lastLocalListing;
 let remoteText = 'remote preview\n';
 let localWrites = 0;
 let remoteAvailable = true;
@@ -35,13 +36,19 @@ globalThis.editorHost = {
   focused: () => hasFocus ? {space: activeSpace.id, cwd: null} : null,
   spaces: () => [activeSpace],
   exec: async (cmd, args, {on, cwd}) => {
-    if (on === null) return { ...(await runFile(cmd, args, {cwd})), code: 0 };
+    if (on === null) {
+      const result = await runFile(cmd, args, {cwd});
+      if (cmd === 'find') lastLocalListing = result.stdout;
+      return { ...result, code: 0 };
+    }
     if (cmd === 'pwd') {
       remoteCalls.push(['pwd', on]);
       return {code: 0, stdout: '/remote/home\r\n'};
     }
     remoteCalls.push(['list', on, args[1]]);
     assert.equal(cmd, 'find');
+    assert.deepEqual(args.slice(2), ['-mindepth', '1', '-maxdepth', '1', '-printf', '%y\\0%f\\0']);
+    assert.equal(cwd, undefined);
     return { code: 0, stdout: args[1].endsWith('/src') ? 'f\0same.txt\0' : 'd\0src\0' };
   },
   readTextFile: (path, {on}) => {
@@ -60,6 +67,19 @@ globalThis.editorState = {new({value, readonly}) {
   return {readonly, value: () => value, set_value(text) { value = text; }, selected_range: () => ({start: 0, end: 0}), set_selected_range() {}, on() {}, focus() {}, release() {}};
 }};
 const {default: EditorView} = await import('./main.js');
+
+test('local find emits compact paths from a deep folder and keeps literal filenames', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'usagi-editor-list-'));
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const deep = join(root, 'long'.repeat(35));
+  await mkdir(deep);
+  const name = '- spaces\t%f\nback\\slash.txt';
+  await writeFile(join(deep, name), 'fixture');
+  const view = new EditorView();
+  await view.setRoot(deep, {notify() {}});
+  assert.deepEqual(view.treeRows().map(row => row.name), [name]);
+  assert.equal(lastLocalListing, `f\0./${name}\0`);
+});
 
 test('closing during a text reload releases handles and never creates a replacement editor', async t => {
   const root = await mkdtemp(join(tmpdir(), 'usagi-editor-close-'));

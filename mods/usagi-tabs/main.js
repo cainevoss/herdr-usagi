@@ -510,7 +510,7 @@ export default class UsagiTabs extends View {
       .child(button("tab-new", "plus", () => openOverlay({ mod: "usagi-new-menu", kind: "popup", width: 250, height: 560 }), zh ? "新建标签页" : "New tab"))
       .child(usageBtn)
       .when(enabled.includes("files"), (el) => el.child(panelButton("files", zh ? "文件" : "Files", "mods/usagi-tabs/icons/folder.svg")))
-      .when(platform() === "linux", (el) => el.child(button("panel-editor", "grimoire", openEditor, zh ? "编辑器" : "Editor", Boolean(editorPane))))
+      .when(!settings()?.wsl && ["linux", "macos"].includes(platform()), (el) => el.child(button("panel-editor", "grimoire", openEditor, zh ? "编辑器" : "Editor", Boolean(editorPane))))
       .when(enabled.includes("changes"), (el) => el.child(panelButton("changes", zh ? "变更" : "Changes", ICON("quill"))))
       .when(w?.buttons, (el) => el.child(div().w(6))
         .child(button("minimize", "win-min", () => run("window.minimize")))

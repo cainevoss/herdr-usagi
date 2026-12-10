@@ -148,10 +148,16 @@ export default class UsagiEditor extends View {
     folders.set(path, state);
     cx.notify();
     try {
-      // No shell: path is a single absolute argv value; NUL records preserve spaces and newlines.
-      const out = await exec('find', ['-H', path, '-mindepth', '1', '-maxdepth', '1', '-printf', '%y\\0%f\\0'], { on: machine, timeout: 5000 });
+      const local = machine === null;
+      // BSD find has no -printf. Use the folder as cwd so NUL-delimited records stay short.
+      const filters = local ? [
+        '(', '-type', 'd', '-exec', 'printf', 'd\\0%s\\0', '{}', '+', ')', '-o',
+        '(', '-type', 'f', '-exec', 'printf', 'f\\0%s\\0', '{}', '+', ')',
+      ] : ['-printf', '%y\\0%f\\0'];
+      const out = await exec('find', ['-H', local ? '.' : path, '-mindepth', '1', '-maxdepth', '1', ...filters],
+        { on: machine, cwd: local ? path : undefined, timeout: 5000 });
       if (out.code !== 0) throw new Error(out.stderr?.trim() || 'Could not list this folder.');
-      const entries = directoryEntries(out.stdout);
+      const entries = directoryEntries(out.stdout, local);
       state.entries = entries.slice(0, LIMIT);
       state.more = entries.length > LIMIT;
     } catch (error) { state.error = errorText(error); }

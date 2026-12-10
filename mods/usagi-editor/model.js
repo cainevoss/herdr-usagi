@@ -15,13 +15,15 @@ export function fileTarget({ machine = null, cwd, path }) {
   return { machine, path: resolved, key: JSON.stringify([machine, resolved]) };
 }
 
-export function directoryEntries(stdout) {
+export function directoryEntries(stdout, relativePaths = false) {
   if (!stdout) return [];
   const fields = stdout.split('\0');
   if (fields.pop() !== '' || fields.length % 2 !== 0) throw new Error('Incomplete directory listing.');
   const entries = [];
   for (let i = 0; i < fields.length; i += 2) {
-    const [kind, name] = [fields[i], fields[i + 1]];
+    const [kind, path] = [fields[i], fields[i + 1]];
+    if (relativePaths && !path.startsWith('./')) continue;
+    const name = relativePaths ? path.slice(2) : path;
     // Do not follow directory or file symlinks from the tree.
     if ((kind === 'd' || kind === 'f') && name && name !== '.' && name !== '..' && !name.includes('/') && !name.includes('\uFFFD')) entries.push({ kind, name });
   }
