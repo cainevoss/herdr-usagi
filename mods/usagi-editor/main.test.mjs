@@ -14,7 +14,7 @@ registerHooks({ resolve(specifier, context, next) {
   return next(specifier, context);
 }, load(url, context, next) {
   const bridge = {
-    'test:herdr': `export const {appHome, checking, exec, focused, nextCommand, pickFolder, props, readTextFile, settings, spaces, theme, writeTextFile} = globalThis.editorHost;`,
+    'test:herdr': `export const {appHome, checking, exec, pickFolder, props, readTextFile, settings, spaces, theme, writeTextFile} = globalThis.editorHost; export const focused = () => globalThis.editorHost.focused(), nextCommand = () => globalThis.editorHost.nextCommand(), panes = () => globalThis.editorHost.panes();`,
     'test:gpui-kit': `export class View {}; export const div = () => ({}), image = div;`,
     'test:gpui-base': `export const h_flex = () => ({}), v_flex = h_flex; export const Input = {}, Editor = {}; export const InputState = {new: () => ({on() {}})}, EditorState = globalThis.editorState;`,
   }[url];
@@ -67,6 +67,62 @@ globalThis.editorState = {new({value, readonly}) {
   return {readonly, value: () => value, set_value(text) { value = text; }, selected_range: () => ({start: 0, end: 0}), set_selected_range() {}, on() {}, focus() {}, release() {}};
 }};
 const {default: EditorView} = await import('./main.js');
+const {editorLinkCommand} = await import('./link-request.js');
+
+test('a terminal link jumps within the open draft without replacing its editor', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'usagi-editor-link-view-'));
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const path = join(root, 'draft.txt');
+  await writeFile(path, 'original\n');
+  const jobs = [], view = new EditorView();
+  const cx = {focus_handle: () => ({}), notify() {}, spawn(fn) { jobs.push(fn); }};
+  view.init(null, cx);
+  await view.openFile({machine: null, path}, cx);
+  const doc = view.activeDocument();
+  doc.editor.set_value('keep this\nsecond line\n');
+  let selection;
+  doc.editor.set_selected_range = value => { selection = value; };
+  const host = globalThis.editorHost;
+  const oldFocus = host.focused;
+  host.focused = () => ({tab: 'active'});
+  host.panes = () => [{pane: 'editor', tab: 'active', mod: 'usagi-editor'}];
+  host.nextCommand = (() => {
+    const pending = editorLinkCommand('active', 'editor', {machine: null, path, line: 2, column: 3});
+    let sent = false;
+    return async () => {
+      if (!sent) { sent = true; return pending.slice('usagi-editor.'.length); }
+      await jobs[2](cx);
+      await view.close();
+      return '';
+    };
+  })();
+  try {
+    await jobs[0](cx);
+    assert.deepEqual(selection, {start: 12, end: 12});
+    assert.equal(doc.editor.value(), 'keep this\nsecond line\n');
+    assert.equal(await readFile(path, 'utf8'), 'original\n');
+  } finally { host.focused = oldFocus; delete host.panes; delete host.nextCommand; }
+});
+
+test('a non-pane editor overlay ignores the pane’s broadcast terminal link', async () => {
+  const host = globalThis.editorHost, oldFocus = host.focused;
+  const jobs = [], view = new EditorView();
+  const cx = {focus_handle: () => ({}), notify() {}, spawn(fn) { jobs.push(fn); }};
+  const command = editorLinkCommand('active', 'editor', {machine: null, path: '/test/file.txt'}).slice('usagi-editor.'.length);
+  let sent = false;
+  host.focused = () => ({tab: 'active'});
+  host.panes = () => [{pane: 'editor', tab: 'active', mod: 'usagi-editor'}];
+  host.nextCommand = async () => {
+    if (!sent) { sent = true; return command; }
+    await view.close();
+    return '';
+  };
+  try {
+    view.init({overlay: 'other-editor'}, cx);
+    await jobs[0](cx);
+    assert.equal(jobs.length, 2, 'only the ordinary listener and startup jobs were queued');
+  } finally { host.focused = oldFocus; delete host.panes; delete host.nextCommand; }
+});
 
 test('local find emits compact paths from a deep folder and keeps literal filenames', async t => {
   const root = await mkdtemp(join(tmpdir(), 'usagi-editor-list-'));

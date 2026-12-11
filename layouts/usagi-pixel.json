@@ -4,6 +4,7 @@
   "padding": 8,
   "gap": 8,
   "resizable": true,
+  "link_handlers": ["usagi-editor"],
   "children": [
     {
       "id": "sidebar",

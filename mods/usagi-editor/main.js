@@ -1,6 +1,7 @@
 import { View, div, image } from 'gpui-kit';
 import { Editor, EditorState, Input, InputState, h_flex, v_flex } from 'gpui-base';
-import { appHome, checking, exec, focused, nextCommand, pickFolder, props, readTextFile, settings, spaces, theme, writeTextFile } from 'herdr';
+import { appHome, checking, exec, focused, nextCommand, panes, pickFolder, props, readTextFile, settings, spaces, theme, writeTextFile } from 'herdr';
+import { editorLinkRequest } from './link-request.js';
 import { directoryEntries, dirty, documentFrom, fileTarget, locationRange, nextMatch, saveDocument } from './model.js';
 import { remoteWrite } from './remote-save.js';
 
@@ -49,7 +50,12 @@ export default class UsagiEditor extends View {
     cx.spawn(async cx => {
       while (!this.closed) {
         const command = await nextCommand();
-        if (!this.closed && command === 'focus') (this.activeDocument()?.editor ?? this.handle)?.focus();
+        if (this.closed) return;
+        if (command === 'focus') (this.activeDocument()?.editor ?? this.handle)?.focus();
+        else if (!p.overlay && !p.float && command.startsWith('open-link:')) {
+          const request = editorLinkRequest(command, focused()?.tab, panes());
+          if (request) cx.spawn(cx => this.openFile(request, cx));
+        }
       }
     });
     cx.spawn(async cx => {

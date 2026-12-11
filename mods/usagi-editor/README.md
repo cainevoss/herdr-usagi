@@ -34,7 +34,15 @@ Click a PNG, JPEG (`.jpg` or `.jpeg`), WebP, GIF, BMP, TIFF (`.tif` or `.tiff`),
 
 Install `preview.py` alongside the other mod files. Previews use Python 3 and local ImageMagick (`magick`); on remote Linux machines only Python 3 is needed. The helper accepts up to 32 MiB for local images and 4 MiB for images transferred over the Herdr connection. It validates the format and limits decoding, then generates a PNG of at most 1600 × 1600 pixels. The private `.usagi-preview-*` directories in Herdr's app home are removed when previews close normally; an interrupted process can leave a cache behind.
 
-Agent-output link handling, file creation/rename/delete, project-wide search, and docking next to Files/Changes are not included. The open request is `{ machine, cwd, path, line?, column? }` so a later link handler can use the same entry point.
+## Open files from terminal output
+
+Cmd-click on macOS or Ctrl-click on Linux on a file link that Herdr recognizes. Usagi opens a split beside the clicked terminal, or reuses the editor if there is just one in that tab. Paired Linux links resolve on the source machine, and relative paths use the clicked terminal's working directory.
+
+The same handler works for every agent. It understands `:42`, `:42:7`, `:42-50`, `:42:7-50:3`, `#L42-L50`, and `#L42C7-L50C3`, including line anchors in `file:` links. Ranges jump to their start. If Herdr passes `:42:` or an incomplete `:42-` suffix, Usagi can still jump to line 42. Parenthesized positions such as `(42, 7)` work only if the whole suffix reaches the handler, for example in an explicit hyperlink. Usagi preserves existing literal filenames and leaves web links alone.
+
+Herdr still decides what is clickable: bare filenames, truncated paths, and positions rendered outside the detected link may not reach Usagi. Remove `usagi-editor` from the layout's `link_handlers` to turn off this behavior.
+
+File creation/rename/delete, project-wide search, and docking next to Files/Changes are not included.
 
 ## Development checks
 

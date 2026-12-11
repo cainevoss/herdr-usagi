@@ -2,6 +2,7 @@
   "place": "none",
   "title": "Usagi Editor",
   "focusable": true,
+  "link_handlers": [{ "kind": "file", "pattern": ".+" }],
   "palette": [
     {
       "title": "Usagi: Open Editor beside terminal",
