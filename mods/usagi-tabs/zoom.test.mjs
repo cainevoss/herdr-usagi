@@ -114,4 +114,16 @@ test("usagi-tabs DATA() selects Linux session cache path in Windows WSL mode", (
   assert.equal(winData(), "C:\\Users\\alice/AppData/Local/herdr-sessions");
 });
 
+test("the Editor toolbar button is visible on Linux and macOS, but not Windows or WSL", () => {
+  const src = readFileSync(new URL("./main.js", import.meta.url), "utf8");
+  const platformSetup = src.slice(src.indexOf("let _plat"), src.indexOf("const NORMAL_FONT"));
+  const condition = src.match(/^\s*\.when\((.+), \(el\) => el\.child\(button\("panel-editor",/m)?.[1];
+  assert.ok(condition, "Editor toolbar button has a visibility guard");
+  const available = new Function("window", "home", "settings", `${platformSetup}\nreturn ${condition};`);
+  assert.equal(available(() => ({ platform: "linux" }), () => "/home/alice", () => ({})), true);
+  assert.equal(available(() => ({ platform: "macos" }), () => "/Users/alice", () => ({})), true);
+  assert.equal(available(() => ({ platform: "windows" }), () => "C:\\Users\\alice", () => ({})), false);
+  assert.equal(available(() => undefined, () => "/home/alice", () => ({ wsl: "Ubuntu" })), false);
+});
+
 console.log(`all passed (${ok})`);

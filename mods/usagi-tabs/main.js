@@ -4,6 +4,7 @@ import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents, spaces, panes, terminals, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings, appHome, home, readTextFile, exec, checking, nextCommand } from "herdr";
 import { character, charName, charRole, protagonistOf, facePath, entriesFor, canCommitParty, settle, effectiveGroupStatus, alpha, mix } from "./lib.js";
+import { editorTargetForTab } from "./editor-target.js";
 import { isUnnamed, tabFacts, projectColor, unnamedTip } from "./names.js";
 import { HUD_HOLD_MS, HUD_LEAVE_MS, zoomPercent, zoomDirection, zoomMeter, zoomTone, zoomCopy, hudPlacement, drawerPlacement } from "./zoom.js";
 
@@ -369,8 +370,8 @@ export default class UsagiTabs extends View {
     const zh = prefs?.lang === "zh-CN";
     const lang = zh ? "zh-CN" : "en";
     const stop = (_e, cx) => cx.stop_propagation();
-    const button = (id, icon, action, tip) => div().id(id).size(30).flex_none().flex().items_center().justify_center().cursor_pointer()
-      .border(1).border_color(alpha(t.border, "48")).bg(alpha(t.background, "45")).text_color(t.dim)
+    const button = (id, icon, action, tip, active = false) => div().id(id).size(30).flex_none().flex().items_center().justify_center().cursor_pointer()
+      .border(active ? 2 : 1).border_color(active ? t.accent : alpha(t.border, "48")).bg(active ? alpha(t.accent, "24") : alpha(t.background, "45")).text_color(active ? t.accent : t.dim)
       .hover((s) => s.bg(t.hover).border_color(t.accent).text_color(t.accent)).when(Boolean(tip), (el) => el.tooltip(tip))
       .on_mouse_down("left", stop).on_click(action).child(svg(ICON(icon)).size(16));
     const look = (c) => {
@@ -433,15 +434,29 @@ export default class UsagiTabs extends View {
     const panel = find(root, "panel"), body = find(root, "panel-body");
     const enabled = shared("workspace.panels") ?? ["files", "changes"];
     this.syncPanel(space, panel, body, enabled);
+    const panelOpen = (id) => Boolean(panel && !panel.hidden && body?.active === id);
+    const togglePanel = (id) => {
+      if (panelOpen(id)) run("layout.hide", { id: "panel" });
+      else { run("layout.select", { stack: "panel-body", child: id }); run("layout.show", { id: "panel" }); }
+    };
     const panelButton = (id, label, icon) => {
-      const on = panel && !panel.hidden && body?.active === id;
+      const on = panelOpen(id);
       return h_flex().id(`panel-${id}`).h(30).px(9).gap(6).flex_shrink(1).min_w(38).overflow_hidden().items_center().cursor_pointer().tooltip(label)
         .border(2).border_color(on ? t.accent : alpha(t.border, "70")).bg(on ? t.selected : alpha(t.background, "6b")).text_color(on ? t.foreground : t.muted)
         .hover((s) => s.bg(t.hover).border_color(t.accent)).on_mouse_down("left", stop)
-        .on_click(() => {
-          if (on) run("layout.hide", { id: "panel" });
-          else { run("layout.select", { stack: "panel-body", child: id }); run("layout.show", { id: "panel" }); }
-        }).child(svg(icon).size(16).flex_none().text_color(t.accent)).child(div().min_w(0).truncate().font_family(uiFont("Galmuri11", label, nf)).child(label));
+        .on_click(() => togglePanel(id)).child(svg(icon).size(16).flex_none().text_color(t.accent))
+        .child(div().min_w(0).truncate().font_family(uiFont("Galmuri11", label, nf)).child(label));
+    };
+    const currentTab = shown.find((tab) => tab.active);
+    const editorPane = ps.find((p) => p.tab === currentTab?.id && p.mod === "usagi-editor");
+    const openEditor = () => {
+      const target = editorTargetForTab(ps, currentTab?.id);
+      if (!editorPane && !target) return;
+      // Hide the old dock without destroying any buffers it may still hold.
+      if (panelOpen("files") && find(body, "files")?.content?.mod === "usagi-editor") run("layout.hide", { id: "panel" });
+      if (editorPane) run("pane.focus", { pane: editorPane.pane });
+      else run("pane.split", { pane: target.pane, direction: "right", mod: "usagi-editor",
+        props: { machine, cwd: target.cwd || space?.folder || "" } });
     };
     const width = (c) => this.tabW[c.id] ?? TAB_GUESS;
     const total = shown.reduce((n, c) => n + width(c), 0) + GAP * Math.max(0, shown.length - 1);
@@ -494,7 +509,8 @@ export default class UsagiTabs extends View {
         .when(left.length > 0, (el) => el.child(more())))
       .child(button("tab-new", "plus", () => openOverlay({ mod: "usagi-new-menu", kind: "popup", width: 250, height: 560 }), zh ? "新建标签页" : "New tab"))
       .child(usageBtn)
-      .when(enabled.includes("files"), (el) => el.child(panelButton("files", zh ? "文件" : "Files", ICON("grimoire"))))
+      .when(enabled.includes("files"), (el) => el.child(panelButton("files", zh ? "文件" : "Files", "mods/usagi-tabs/icons/folder.svg")))
+      .when(!settings()?.wsl && ["linux", "macos"].includes(platform()), (el) => el.child(button("panel-editor", "grimoire", openEditor, zh ? "编辑器" : "Editor", Boolean(editorPane))))
       .when(enabled.includes("changes"), (el) => el.child(panelButton("changes", zh ? "变更" : "Changes", ICON("quill"))))
       .when(w?.buttons, (el) => el.child(div().w(6))
         .child(button("minimize", "win-min", () => run("window.minimize")))
